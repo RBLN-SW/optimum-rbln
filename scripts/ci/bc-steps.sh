@@ -16,9 +16,8 @@
 #
 # Releases older than the one .github/version.yaml pins for the mode
 # (bc_pr_oldest_version, bc_nightly_oldest_version) are not reloaded: a release
-# that removes deprecations stops loading older artifacts, as 0.13.0 does for
-# every Qwen3.5 compiled with its GatedDeltaNet in the graph. With no release
-# left, one step still runs, since "[OB] Optimum-RBLN BC" is a required check.
+# that removes deprecations stops loading older artifacts. With no release left,
+# one step still runs, since "[OB] Optimum-RBLN BC" is a required check.
 set -euo pipefail
 
 mode="${1:?usage: bc-steps.sh --latest|--all}"
