@@ -1,6 +1,5 @@
 import gc
 import inspect
-import json
 import os
 import random
 import shutil
@@ -9,7 +8,6 @@ import unittest
 from collections.abc import Iterable
 from contextlib import nullcontext as does_not_raise
 from enum import Enum
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -148,38 +146,6 @@ def test_deprecate_method_raises_at_or_past_cutoff(current_version, expect_raise
 
 DUMMY_DEVICE_CODE = -1
 
-# Config keys optimum-rbln 0.13 no longer takes. An artifact that still carries one was compiled by an older
-# release and fails to load on "Unexpected arguments", so a BC run skips it: it has to be recompiled.
-REMOVED_CONFIG_KEYS = ("kvcache_metas", "fps")
-
-
-def find_removed_config_key(config: Any) -> str | None:
-    """The first of `REMOVED_CONFIG_KEYS` in a saved rbln_config, submodule configs included."""
-    if isinstance(config, dict):
-        for key in REMOVED_CONFIG_KEYS:
-            if key in config:
-                return key
-        children = list(config.values())
-    elif isinstance(config, list):
-        children = config
-    else:
-        return None
-    for child in children:
-        key = find_removed_config_key(child)
-        if key is not None:
-            return key
-    return None
-
-
-def skip_artifact_with_removed_config_key(compiled_model_path: str) -> None:
-    config_path = os.path.join(compiled_model_path, "rbln_config.json")
-    if not os.path.exists(config_path):
-        return
-    with open(config_path) as f:
-        key = find_removed_config_key(json.load(f))
-    if key is not None:
-        raise unittest.SkipTest(f"This artifact's rbln_config carries `{key}`, which optimum-rbln 0.13 dropped.")
-
 
 class TestLevel(Enum):
     ESSENTIAL = 1
@@ -312,7 +278,6 @@ class BaseTest:
                 if os.path.exists(REUSE_ARTIFACTS_PATH):
                     compiled_model_path = os.path.join(REUSE_ARTIFACTS_PATH, cls.get_rbln_local_dir())
                     if os.path.exists(compiled_model_path):
-                        skip_artifact_with_removed_config_key(compiled_model_path)
                         with ContextRblnConfig(device=DUMMY_DEVICE_CODE):
                             cls.model = cls.RBLN_CLASS.from_pretrained(compiled_model_path, **cls.HF_CONFIG_KWARGS)
                 # Check cls.__dict__, not hasattr: hasattr also finds a parent test class's
