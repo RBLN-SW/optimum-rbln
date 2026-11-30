@@ -2,7 +2,7 @@
 # Replaces .github/workflows/rbln_scheduled_test.yaml.
 #
 # Everything runs at the full test level against the BC artifacts of every release
-# from bc_nightly_oldest_release (.github/version.yaml) on, and the report at the
+# from bc_nightly_oldest_version (.github/version.yaml) on, and the report at the
 # end says what happened.
 
 env:

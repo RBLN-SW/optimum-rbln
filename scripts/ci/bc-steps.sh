@@ -15,7 +15,7 @@
 # --latest is what a PR runs (the newest release only), --all is the nightly.
 #
 # Releases older than the one .github/version.yaml pins for the mode
-# (bc_pr_oldest_release, bc_nightly_oldest_release) are not reloaded: a release
+# (bc_pr_oldest_version, bc_nightly_oldest_version) are not reloaded: a release
 # that removes deprecations stops loading older artifacts, as 0.13.0 does for
 # every Qwen3.5 compiled with its GatedDeltaNet in the graph. With no release
 # left, one step still runs, since "[OB] Optimum-RBLN BC" is a required check.
@@ -23,8 +23,8 @@ set -euo pipefail
 
 mode="${1:?usage: bc-steps.sh --latest|--all}"
 case "$mode" in
-  --latest) key=bc_pr_oldest_release ;;
-  --all)    key=bc_nightly_oldest_release ;;
+  --latest) key=bc_pr_oldest_version ;;
+  --all)    key=bc_nightly_oldest_version ;;
   *)        echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
 : "${BC_BASE_PATH:?not set}"
