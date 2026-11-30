@@ -48,7 +48,7 @@ class RBLNQwen3_5ForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
     config = RBLNQwen3_5ForCausalLMConfig(
         batch_size=1,
         max_seq_len=32768,
-        tensor_parallel_size=4,
+        num_devices=4,
     )
     model = RBLNQwen3_5ForCausalLM.from_pretrained("Qwen/Qwen3.5-27B", export=True, rbln_config=config)
     ```
@@ -211,7 +211,7 @@ class RBLNQwen3_5ForConditionalGenerationConfig(
 
     model = RBLNQwen3_5ForConditionalGeneration.from_pretrained(
         "Qwen/Qwen3.5-...", export=True,
-        rbln_config={"max_seq_len": 32768, "tensor_parallel_size": 4, "visual": {"max_seq_len": 6400}},
+        rbln_config={"max_seq_len": 32768, "num_devices": 4, "visual": {"max_seq_len": 6400}},
     )
     ```
     """
