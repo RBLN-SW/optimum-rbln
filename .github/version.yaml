@@ -1,1 +1,7 @@
 rebel_compiler_version: 0.12.1.dev1073+g927797c2.prod
+# The oldest release whose artifacts the BC steps reload (scripts/ci/bc-steps.sh).
+# The PR CI reloads the newest release from bc_pr_oldest_release on, the nightly
+# every release from bc_nightly_oldest_release on. 0.13.0 no longer loads the
+# Qwen3.5 artifacts of the releases before it.
+bc_pr_oldest_release: v0.13.0
+bc_nightly_oldest_release: v0.11.0

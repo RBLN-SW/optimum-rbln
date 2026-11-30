@@ -1,8 +1,9 @@
 # Entry pipeline for the nightly build, uploaded by optimum-rbln-nightly-ci.
 # Replaces .github/workflows/rbln_scheduled_test.yaml.
 #
-# Everything runs at the full test level against every release's BC artifacts,
-# and the report at the end says what happened.
+# Everything runs at the full test level against the BC artifacts of every release
+# from bc_nightly_oldest_release (.github/version.yaml) on, and the report at the
+# end says what happened.
 
 env:
   BC_BASE_PATH: "${OPTIMUM_BC_BASE_PATH}"
@@ -16,6 +17,7 @@ _upload: &upload
       paths:
         - .buildkite
         - scripts
+        - .github
 
 steps:
   - label: ":mag: ruff"
