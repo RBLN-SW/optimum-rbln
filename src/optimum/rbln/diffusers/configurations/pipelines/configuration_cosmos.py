@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 
 from ....configuration_utils import RBLNModelConfig
 from ....transformers import RBLNQwen2_5_VLForConditionalGenerationConfig, RBLNT5EncoderModelConfig
-from ....utils.deprecation import deprecate_kwarg
 from ....utils.logging import get_logger
 from ..models import (
     RBLNAutoencoderKLCosmosConfig,
@@ -39,13 +38,6 @@ class RBLNCosmosPipelineBaseConfig(RBLNModelConfig):
     submodules = ["text_encoder", "transformer", "vae", "safety_checker"]
     _vae_uses_encoder = False
 
-    @deprecate_kwarg(
-        old_name="fps",
-        version="0.13.0",
-        additional_message="`fps` is not a compile-time parameter: it only scales the temporal RoPE, "
-        "which is computed on the host at run time. Pass it to the pipeline call instead, where "
-        "diffusers already takes it.",
-    )
     def __init__(
         self,
         text_encoder: RBLNT5EncoderModelConfig | None = None,
