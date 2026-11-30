@@ -13,16 +13,32 @@
 # it replaces.
 #
 # --latest is what a PR runs (the newest release only), --all is the nightly.
+#
+# OPTIMUM_BC_OLDEST_RELEASE (e.g. v0.13.0), when set, drops the releases older
+# than it: a release that removes deprecations stops loading older artifacts, as
+# 0.13.0 does for every Qwen3.5 compiled with its GatedDeltaNet in the graph. It
+# is an Obedients variable, which reaches this job's environment as is; unset,
+# every release is reloaded. With no release left, one step still runs, since
+# "[OB] Optimum-RBLN BC" is a required check.
 set -euo pipefail
 
 mode="${1:?usage: bc-steps.sh --latest|--all}"
 : "${BC_BASE_PATH:?not set}"
 [ -d "$BC_BASE_PATH" ] || { echo "BC_BASE_PATH not found: $BC_BASE_PATH" >&2; exit 1; }
+oldest="${OPTIMUM_BC_OLDEST_RELEASE:-}"
+# sort -V puts "0.13.0" before every "v..." directory, which would keep them all.
+[ -z "$oldest" ] || [[ "$oldest" =~ ^v[0-9]+(\.[0-9]+)*$ ]] \
+  || { echo "OPTIMUM_BC_OLDEST_RELEASE must look like v0.13.0, got: $oldest" >&2; exit 1; }
 
 # Directory names encode the tag with underscores (v0_11_2); sort -V on the
 # decoded form picks the newest release the same way the GHA workflow does.
 dirs=$(find "$BC_BASE_PATH" -maxdepth 1 -mindepth 1 -type d -not -name '.*' -printf '%f\n' | tr '_' '.' | sort -V)
 [ -n "$dirs" ] || { echo "no release directories under $BC_BASE_PATH" >&2; exit 1; }
+if [ -n "$oldest" ]; then
+  dirs=$(printf '%s\n' "$dirs" | while read -r d; do
+    [ "$(printf '%s\n%s\n' "$oldest" "$d" | sort -V | head -1)" = "$oldest" ] && echo "$d"
+  done || true)
+fi
 case "$mode" in
   --latest) tags=$(printf '%s\n' "$dirs" | tail -1) ;;
   --all)    tags="$dirs" ;;
@@ -35,6 +51,17 @@ notify:
       context: "[OB] Optimum-RBLN BC"
 EOF
 echo "steps:"
+if [ -z "$tags" ]; then
+  cat <<EOF
+  - label: ":rewind: BC (no release since $oldest)"
+    key: "bc-none"
+    checkout:
+      sparse:
+        paths:
+          - scripts
+    command: "echo 'No release from $oldest on under BC_BASE_PATH; nothing to reload.'"
+EOF
+fi
 for tag in $tags; do
   encoded="${tag//./_}"
   for suite in transformers diffusers llm; do
