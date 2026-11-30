@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any
 from transformers import PretrainedConfig
 
 from ..configuration_utils import RBLNModelConfig, get_rbln_config_class
-from ..utils.logging import get_logger
 from ..utils.model_utils import get_rbln_model_cls
 
 
@@ -29,8 +28,6 @@ if TYPE_CHECKING:
     from ..modeling import RBLNModel
     from ..modeling_base import Preprocessor
 
-
-logger = get_logger(__name__)
 
 
 class SubModulesMixin:
@@ -157,19 +154,6 @@ class SubModulesMixin:
 
             submodule_save_dir = Path(model_save_dir)
             json_file_path = submodule_save_dir / submodule_name / "config.json"
-            if not json_file_path.exists():
-                # Artifacts saved before the nested submodule layout kept a nested parent's
-                # submodules as siblings of the parent directory.
-                legacy_json_file_path = submodule_save_dir.parent / submodule_name / "config.json"
-                if legacy_json_file_path.exists():
-                    logger.warning(
-                        f"Loading submodule '{submodule_name}' from the pre-nested (sibling) layout "
-                        f"at {legacy_json_file_path.parent}. Support for this layout will be removed "
-                        "in v0.13.0; recompile the model to produce an artifact in the "
-                        "nested layout."
-                    )
-                    submodule_save_dir = submodule_save_dir.parent
-                    json_file_path = legacy_json_file_path
             config = PretrainedConfig.from_json_file(json_file_path)
 
             rbln_submodule = submodule_cls._from_pretrained(
