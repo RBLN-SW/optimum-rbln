@@ -25,6 +25,8 @@ from optimum.rbln import (
     RBLNCLIPTextModel,
     RBLNColPaliForRetrieval,
     RBLNColQwen2ForRetrieval,
+    RBLNDeiTForImageClassification,
+    RBLNDeiTForImageClassificationWithTeacher,
     RBLNDistilBertForQuestionAnswering,
     RBLNDistilBertModel,
     RBLNDPTForDepthEstimation,
@@ -924,6 +926,24 @@ class TestViTForImageClassification(BaseTest.TestModel):
     HF_MODEL_ID = "WinKawaks/vit-tiny-patch16-224"
     GENERATION_KWARGS = {
         "pixel_values": torch.randn(1, 3, 224, 224, generator=torch.manual_seed(42)),
+    }
+
+
+class TestDeiTForImageClassificationWithTeacher(BaseTest.TestModel):
+    RBLN_AUTO_CLASS = RBLNAutoModelForImageClassification
+    RBLN_CLASS = RBLNDeiTForImageClassificationWithTeacher
+    HF_MODEL_ID = "hf-tiny-model-private/tiny-random-DeiTForImageClassificationWithTeacher"
+    GENERATION_KWARGS = {
+        "pixel_values": torch.randn(1, 3, 30, 30, generator=torch.manual_seed(42)),
+    }
+
+
+class TestDeiTForImageClassification(BaseTest.TestModel):
+    RBLN_AUTO_CLASS = RBLNAutoModelForImageClassification
+    RBLN_CLASS = RBLNDeiTForImageClassification
+    HF_MODEL_ID = "hf-tiny-model-private/tiny-random-DeiTForImageClassification"
+    GENERATION_KWARGS = {
+        "pixel_values": torch.randn(1, 3, 30, 30, generator=torch.manual_seed(42)),
     }
 
 

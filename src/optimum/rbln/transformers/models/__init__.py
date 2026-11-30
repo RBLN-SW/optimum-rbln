@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from .colpali import *
     from .colqwen2 import *
     from .decoderonly import *
+    from .deit import *
     from .depth_anything import *
     from .detr import *
     from .distilbert import *
