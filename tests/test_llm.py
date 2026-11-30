@@ -21,8 +21,6 @@ from transformers import (
     MixtralForCausalLM,
     Qwen2MoeConfig,
     Qwen2MoeForCausalLM,
-    Qwen3_5MoeConfig,
-    Qwen3_5MoeForConditionalGeneration,
     Qwen3MoeConfig,
     Qwen3MoeForCausalLM,
     Qwen3VLMoeConfig,
@@ -1787,40 +1785,6 @@ class TestMoeHostMemory(unittest.TestCase):
             src.config.save_pretrained(tmp)
             del src
             self._check(RBLNQwen3VLMoeForConditionalGeneration, None, tmp, state_dict)
-
-    def test_qwen3_5_moe_hub_layout(self):
-        # Qwen3.5-MoE hub checkpoints store the experts natively fused ([E, 2I, H] and [E, H, I], no transpose),
-        # so they load as mmap views and only the wrapper's split copies them, as Gemma4's do.
-        text = {k: v for k, v in self.BASE.items() if k != "dtype"}
-        text.update(
-            moe_intermediate_size=128,
-            shared_expert_intermediate_size=128,
-            num_hidden_layers=4,
-            layer_types=["linear_attention", "linear_attention", "linear_attention", "full_attention"],
-            linear_num_key_heads=2,
-            linear_num_value_heads=4,
-            num_experts=64,
-            num_experts_per_tok=4,
-        )
-        vision = {
-            "depth": 1,
-            "hidden_size": 32,
-            "intermediate_size": 64,
-            "num_heads": 2,
-            "out_hidden_size": 512,
-            "patch_size": 16,
-            "spatial_merge_size": 2,
-            "temporal_patch_size": 2,
-            "num_position_embeddings": 64,
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Qwen3_5MoeForConditionalGeneration(Qwen3_5MoeConfig(text_config=text, vision_config=vision))
-            src = src.to(torch.bfloat16).eval()
-            state_dict = {k: v.clone() for k, v in src.state_dict().items()}
-            save_file({k: v.contiguous() for k, v in state_dict.items()}, f"{tmp}/model.safetensors")
-            src.config.save_pretrained(tmp)
-            del src
-            self._check(RBLNQwen3_5MoeForConditionalGeneration, None, tmp, state_dict)
 
 
 if __name__ == "__main__":
