@@ -353,6 +353,28 @@ class TestQwen3Model_UAM(TestQwen3Model):
     RBLN_CLASS_KWARGS = {"rbln_config": {"use_attention_mask": True}}
 
 
+def skip_pre_kernel_qwen3_5_artifact(test_cls):
+    """Skip a BC run whose reused Qwen3.5 artifact predates the GatedDeltaNet custom kernels.
+
+    Such a graph runs the GatedDeltaNet itself and gates its caches with `conv_state_mask`; optimum-rbln
+    0.13.0 dropped that path, so the artifact cannot load and has to be recompiled.
+    """
+    reuse_path = os.environ.get("REUSE_ARTIFACTS_PATH")
+    if reuse_path is None:
+        return
+    config_path = os.path.join(reuse_path, test_cls.get_rbln_local_dir(), "rbln_config.json")
+    if not os.path.exists(config_path):
+        return
+    with open(config_path) as f:
+        compile_cfgs = json.load(f).get("_compile_cfgs", [])
+    for compile_cfg in compile_cfgs:
+        input_info = compile_cfg.get("input_info") or []
+        if input_info and not isinstance(input_info[0][0], str):  # one input_info per bucket
+            input_info = [one for bucket in input_info for one in bucket]
+        if any(name == "conv_state_mask" for name, *_ in input_info):
+            raise unittest.SkipTest("This Qwen3.5 artifact predates the GatedDeltaNet custom kernels.")
+
+
 class TestQwen3_5ForCausalLM(LLMTest.TestLLM):
     RBLN_CLASS = RBLNQwen3_5ForCausalLM
     HF_MODEL_ID = "Qwen/Qwen3.5-0.8B"
@@ -362,6 +384,7 @@ class TestQwen3_5ForCausalLM(LLMTest.TestLLM):
 
     @classmethod
     def setUpClass(cls):
+        skip_pre_kernel_qwen3_5_artifact(cls)
         config = AutoConfig.from_pretrained(cls.HF_MODEL_ID).get_text_config()
         config.num_hidden_layers = 4
         config.layer_types = ["linear_attention", "linear_attention", "linear_attention", "full_attention"]
@@ -1257,6 +1280,7 @@ class TestQwen3_5ForConditionalGeneration(LLMTest.TestLLM):
 
     @classmethod
     def setUpClass(cls):
+        skip_pre_kernel_qwen3_5_artifact(cls)
         config = AutoConfig.from_pretrained(cls.HF_MODEL_ID)
         text_config = json.loads(config.text_config.to_json_string())
         text_config["num_hidden_layers"] = 4
