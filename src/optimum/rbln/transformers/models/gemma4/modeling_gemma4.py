@@ -54,7 +54,6 @@ from .gemma4_architecture import (
 from .gemma4_runtime_utils import RBLNGemma4RuntimeModel
 
 
-
 class LoopVisionTower(LoopProcessor):
     def __init__(self, vision_tower: "RBLNModel"):
         super().__init__(model=vision_tower)
@@ -827,9 +826,7 @@ class RBLNGemma4ForConditionalGeneration(RBLNMoeLoadMixin, RBLNModel, RBLNImageI
             torch.empty(size=vision_out_0_size, dtype=self.rbln_config.vision_tower.dtype, device="cpu"),
             torch.empty(size=vision_out_1_size, dtype=torch.bool, device="cpu"),
         ]
-        projector_out_buffer = [
-            torch.empty(size=projector_out_size, dtype=self.rbln_config.dtype, device="cpu")
-        ]
+        projector_out_buffer = [torch.empty(size=projector_out_size, dtype=self.rbln_config.dtype, device="cpu")]
 
         vision_outputs = self.vision_tower(pixel_values, pixel_position_ids, out=vision_out_buffer)
         pooler_output = self.embed_vision(
