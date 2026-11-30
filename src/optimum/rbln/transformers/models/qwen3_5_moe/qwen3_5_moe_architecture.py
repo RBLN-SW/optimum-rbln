@@ -93,16 +93,12 @@ class Qwen3_5MoeMLP(nn.Module):
         )
 
 
-def _wrap_mlp(mlp: nn.Module) -> nn.Module:
-    return Qwen3_5MoeSparseMoeBlock(mlp) if mlp.__class__.__name__ == "Qwen3_5MoeSparseMoeBlock" else mlp
-
-
 class Qwen3_5MoeLayer(DecoderOnlyLayer):
     """A `full_attention` layer whose MLP is the sparse MoE block."""
 
     def __init__(self, layer, self_attn: DecoderOnlyAttention, lora_config: RBLNLoRAConfig | None = None):
         super().__init__(layer, self_attn, lora_config)
-        self.mlp = _wrap_mlp(layer.mlp)
+        self.mlp = Qwen3_5MoeSparseMoeBlock(layer.mlp)
 
     def get_mlp(self) -> nn.Module:
         return self.mlp
@@ -117,7 +113,7 @@ class Qwen3_5MoeLinearDecoderLayer(Qwen3_5LinearDecoderLayer):
 
     def __init__(self, layer: nn.Module, linear_attn: Qwen3_5GatedDeltaNet):
         super().__init__(layer, linear_attn)
-        self.mlp = _wrap_mlp(layer.mlp)
+        self.mlp = Qwen3_5MoeSparseMoeBlock(layer.mlp)
 
 
 class Qwen3_5MoeLinearDecoderLayerRegion(NestedCompileRegionMixin, Qwen3_5MoeLinearDecoderLayer):
