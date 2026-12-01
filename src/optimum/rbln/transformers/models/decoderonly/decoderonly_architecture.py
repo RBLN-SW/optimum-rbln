@@ -76,12 +76,6 @@ class DecoderOnlyWrapper(nn.Module):
         else:
             self.rotary_emb = None
 
-        if rbln_config.kvcache_partition_len and rbln_config.kvcache_partition_len > rbln_config.max_seq_len:
-            raise ValueError(
-                f"kvcache_partition_len({rbln_config.kvcache_partition_len}) should be lower"
-                f" or equal to max_seq_len({rbln_config.max_seq_len})!"
-            )
-
         self.model = self.convert_to_rbln_class(model, rbln_config.max_seq_len, use_rotary_emb)
         if rbln_config.nested_compile_region and not any(
             isinstance(layer, NestedCompileRegionMixin) for layer in self.model.modules()

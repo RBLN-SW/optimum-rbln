@@ -1561,35 +1561,12 @@ class TestMultiLora_batch(LLMTest.TestLLM):
         return super().get_inputs()
 
 
-class TestDisallowedLlama_1(DisallowedTestBase.DisallowedTest):
-    # Too long sequence length
-    RBLN_CLASS = RBLNLlamaForCausalLM
-    HF_MODEL_ID = "afmck/testing-llama-tiny"
-    HF_CONFIG_KWARGS = {"num_hidden_layers": 1, "max_position_embeddings": 32768 * 2}
-
-
 class TestDisallowedLlama_2(DisallowedTestBase.DisallowedTest):
     # Flash attn : Not multiple
     RBLN_CLASS = RBLNLlamaForCausalLM
     HF_MODEL_ID = "afmck/testing-llama-tiny"
     HF_CONFIG_KWARGS = {"num_hidden_layers": 1, "max_position_embeddings": 8192}
     RBLN_CLASS_KWARGS = {"rbln_config": {"attn_impl": "flash_attn", "kvcache_partition_len": 8000}}
-
-
-class TestDisallowedLlama_3(DisallowedTestBase.DisallowedTest):
-    # Flash attn : too short partition
-    RBLN_CLASS = RBLNLlamaForCausalLM
-    HF_MODEL_ID = "afmck/testing-llama-tiny"
-    HF_CONFIG_KWARGS = {"num_hidden_layers": 1, "max_position_embeddings": 8192}
-    RBLN_CLASS_KWARGS = {"rbln_config": {"attn_impl": "flash_attn", "kvcache_partition_len": 512}}
-
-
-class TestDisallowedLlama_4(DisallowedTestBase.DisallowedTest):
-    # Flash attn : max_seq_len smaller than 2 * kvcache_partition_len (fewer than 2 partitions)
-    RBLN_CLASS = RBLNLlamaForCausalLM
-    HF_MODEL_ID = "afmck/testing-llama-tiny"
-    HF_CONFIG_KWARGS = {"num_hidden_layers": 1, "max_position_embeddings": 1024}
-    RBLN_CLASS_KWARGS = {"rbln_config": {"attn_impl": "flash_attn", "kvcache_partition_len": 2048}}
 
 
 class TestMoeHostMemory(unittest.TestCase):

@@ -295,8 +295,6 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
         if rbln_config.max_seq_len is None:
             raise ValueError("`max_seq_len` should be specified.")
 
-        # Resolve attention defaults first — this also fills in `prefill_chunk_size`, which
-        # `validate_sliding_window` below depends on.
         rbln_config = cls._update_attention_config(model, model_config, rbln_config)
 
         layer_types = getattr(model_config, "layer_types", None)
