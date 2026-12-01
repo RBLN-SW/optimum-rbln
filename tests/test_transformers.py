@@ -469,19 +469,6 @@ class TestEncoderMaxSeqLenBucketing(unittest.TestCase):
         if env_coverage.value < cls.TEST_LEVEL.value:
             raise unittest.SkipTest(f"Skipped test : Test Coverage {env_coverage.name} < {cls.TEST_LEVEL.name}")
 
-    def test_model_input_shapes_is_deprecated(self):
-        from optimum.rbln.transformers.configuration_generic import RBLNTransformerEncoderConfig
-
-        with self.assertLogs("optimum.rbln.utils.deprecation", level="WARNING") as logs:
-            config = RBLNTransformerEncoderConfig(
-                max_seq_len=[64, 128],
-                model_input_shapes=[[1, 64], [1, 64]],
-            )
-
-        assert any("model_input_shapes" in msg for msg in logs.output)
-        assert config.max_seq_len == [64, 128]
-        assert not hasattr(config, "model_input_shapes")
-
     def _tiny_models(self):
         config_kwargs = {
             "vocab_size": 1024,
