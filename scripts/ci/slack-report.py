@@ -100,9 +100,9 @@ def slack_post(token: str, payload: dict) -> dict:
 def main() -> int:
     token = os.environ.get("OBEDIENTS_API_TOKEN")
     slack_token = os.environ.get("SLACK_BOT_TOKEN")
-    # A scheduled run is the real nightly; anything else is someone trying it out.
-    scheduled = os.environ.get("BUILDKITE_SOURCE") == "schedule"
-    channel = os.environ.get("SLACK_CI_REPORTER_CHANNEL" if scheduled else "SLACK_CI_PLAYGROUND_CHANNEL")
+    # The rebel-compiler schedule passes its report thread; a run of our own is someone trying it out.
+    thread = os.environ.get("SCHEDULE_SLACK_THREAD_TS", "").strip()
+    channel = os.environ.get("SLACK_CI_REPORT_CHANNEL" if thread else "SLACK_CI_PLAYGROUND_CHANNEL")
     if not (token and slack_token and channel):
         print("OBEDIENTS_API_TOKEN, SLACK_BOT_TOKEN or the channel is unset", file=sys.stderr)
         return 1
@@ -133,10 +133,13 @@ def main() -> int:
 
     commit = build.get("commit", "")[:8]
     repo = os.environ.get("BUILDKITE_REPO", "").removesuffix(".git").split("github.com")[-1].lstrip(":/")
+    compiler = os.environ.get("REBEL_COMPILER_VERSION") or pinned_version(
+        ".github/version.yaml", r"rebel_compiler_version:\s*(\S+)"
+    )
     fields = [
         ("*Commit*", f"<https://github.com/{repo}/commit/{commit}|{commit}>"),
         ("*Build*", f"<{build.get('web_url', '')}|View Details>"),
-        ("*Compiler*", "`" + pinned_version(".github/version.yaml", r"rebel_compiler_version:\s*(\S+)") + "`"),
+        ("*Compiler*", f"`{compiler}`"),
         ("*Transformers*", "`" + pinned_version("pyproject.toml", r'"transformers[<>=]{2}([^",]+)') + "`"),
         ("*Diffusers*", "`" + pinned_version("pyproject.toml", r'"diffusers[<>=]{2}([^",]+)') + "`"),
     ]
@@ -162,7 +165,8 @@ def main() -> int:
         for name in names:
             print(f"      {name}")
     # Slack answers 200 even when it refuses the message.
-    body = slack_post(slack_token, {"channel": channel, "text": title, "blocks": blocks})
+    threaded = {"thread_ts": thread} if thread else {}
+    body = slack_post(slack_token, {"channel": channel, "text": title, "blocks": blocks} | threaded)
     if not body.get("ok"):
         print(f"Slack refused the message: {body.get('error')}", file=sys.stderr)
         return 1
@@ -182,7 +186,7 @@ def main() -> int:
             slack_token,
             {
                 "channel": channel,
-                "thread_ts": body["ts"],
+                "thread_ts": thread or body["ts"],
                 "text": f"*{total} failed*\n```" + "\n".join(lines) + "```",
             },
         )
