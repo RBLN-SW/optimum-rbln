@@ -54,6 +54,7 @@ class RBLNColQwen2ForRetrieval(RBLNModel):
                 },
                 "num_devices": 4,
                 "attn_impl": "flash_attn",
+                "kvcache_block_size": 16_384,
                 "max_seq_len": 32_768,
             },
         }

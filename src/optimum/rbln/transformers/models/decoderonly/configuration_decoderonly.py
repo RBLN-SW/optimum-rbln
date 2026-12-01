@@ -90,8 +90,8 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             use_position_ids (bool | None): Whether to use position IDs. Defaults to False.
             attn_impl (str | None): Specifies the attention implementation to use.
                 See the "Attention Implementation (`attn_impl`)" section below for details.
-            kvcache_partition_len (int | None): Defines the partition length for the KV cache
-                when using "flash_attn". See the "KV Cache Partition Length (`kvcache_partition_len`)"
+            kvcache_partition_len (int | None): The same value as `kvcache_block_size` when using
+                "flash_attn". See the "KV Cache Partition Length (`kvcache_partition_len`)"
                 section below for details.
             kvcache_block_size (int | None): Sets the size (in number of tokens) of each block
                 in the PagedAttention KV cache. See the "KV Cache Block Size (`kvcache_block_size`)"
@@ -141,8 +141,8 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             ValueError: If `batch_size` is not a positive integer.
             ValueError: If `prefill_chunk_size` is not a positive integer.
             ValueError: If `max_seq_len` cannot be determined and is required.
-            ValueError: If attention parameter constraints are violated (e.g., `max_seq_len` vs
-                `kvcache_partition_len` for flash attention).
+            ValueError: If attention parameter constraints are violated (e.g., `max_seq_len` not a
+                multiple of `kvcache_block_size`, or `"flash_attn"` without a block size).
 
 
         Attention Implementation:
@@ -152,21 +152,19 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
                 attention implementation.
             - **`"flash_attn"`**: Utilizes an optimized Flash Attention implementation, beneficial for
                 longer sequences and potentially faster execution. If `kvcache_partition_len` is specified,
-                `attn_impl` automatically defaults to `"flash_attn"`. When using `"flash_attn"`,
-                `kvcache_block_size` must equal `kvcache_partition_len`.
+                `attn_impl` automatically defaults to `"flash_attn"`. When using `"flash_attn"`, set
+                `kvcache_block_size` or `kvcache_partition_len`; the two must be equal.
 
             The choice impacts performance and memory usage, especially for long sequences.
-            Constraints related to `max_seq_len` and `kvcache_partition_len` apply when using
-            `"flash_attn"`.
 
 
         KV Cache Partition Length:
             `kvcache_partition_len` is relevant **only** when `attn_impl` is `"flash_attn"`.
 
-            - It defines the length (number of tokens) of each partition within the Key-Value (KV) cache.
-            - When using `"flash_attn"`, `max_seq_len` must be a multiple of `kvcache_partition_len`.
-            - If `attn_impl` is `"flash_attn"` and `kvcache_partition_len` is `None`, it defaults to
-                the target NPU's default partition length.
+            - It is the same value as `kvcache_block_size`, the length (number of tokens) of each block of
+                the Key-Value (KV) cache. Setting either one sets both.
+            - There is no default: with `"flash_attn"`, set `kvcache_block_size` or `kvcache_partition_len`.
+            - `max_seq_len` must be a multiple of it.
 
 
         KV Cache Number of Blocks:

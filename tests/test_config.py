@@ -407,47 +407,35 @@ class TestPrefillChunkSizeDefault:
         assert self._resolve(prefill_chunk_size=chunk_size, npu="RBLN-CA22") == chunk_size
 
 
-class TestFlashPartitionDefault:
-    """Per-NPU-family default `kvcache_partition_len` for flash attention."""
+class TestFlashBlockSize:
+    """`kvcache_partition_len` is `kvcache_block_size` under another name: either one sets both."""
 
-    @pytest.mark.parametrize(("npu", "default"), [("RBLN-CA22", 16_384), ("RBLN-CR13", 8_192)])
-    def test_default_per_family(self, npu, default):
+    @pytest.mark.parametrize("size", [{"kvcache_block_size": 4_096}, {"kvcache_partition_len": 4_096}])
+    def test_either_name_sets_both(self, size):
         from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        attn_impl, partition_len, block_size, _ = set_default_values(
-            attn_impl="flash_attn", max_seq_len=65_536, npu=npu
-        )
-        assert (attn_impl, partition_len, block_size) == ("flash_attn", default, default)
+        attn_impl, partition_len, block_size, _ = set_default_values(attn_impl="flash_attn", max_seq_len=8_192, **size)
+        assert (attn_impl, partition_len, block_size) == ("flash_attn", 4_096, 4_096)
 
-    def test_falls_back_to_attached_npu(self, monkeypatch):
-        from optimum.rbln.transformers.modeling_attention_utils import get_default_flash_partition_len
+    def test_flash_without_a_size_raises(self):
+        from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        monkeypatch.setattr(rebel, "npu_is_available", lambda *args: True)
-        monkeypatch.setattr(rebel, "get_npu_name", lambda *args: "RBLN-CR13")
-        assert get_default_flash_partition_len() == 8_192
-
-        monkeypatch.setattr(rebel, "npu_is_available", lambda *args: False)
-        assert get_default_flash_partition_len() == 16_384
-
-    def test_unknown_npu_raises(self):
-        from optimum.rbln.transformers.modeling_attention_utils import get_default_flash_partition_len
-
-        with pytest.raises(ValueError, match="Unknown npu name"):
-            get_default_flash_partition_len("RBLN-XX99")
+        with pytest.raises(ValueError, match="kvcache_block_size"):
+            set_default_values(attn_impl="flash_attn", max_seq_len=32_768)
 
 
 class TestAttentionLayoutInvariants:
     """Consistency rules of optimum's own KV cache layout. Hardware bounds are not checked here."""
 
-    @pytest.mark.parametrize(("max_seq_len", "kvcache_partition_len"), [(4_096, 3_000), (1_024, 2_048)])
-    def test_flash_partition_divides_max_seq_len(self, max_seq_len, kvcache_partition_len):
+    @pytest.mark.parametrize(("max_seq_len", "kvcache_block_size"), [(4_096, 3_000), (1_024, 2_048)])
+    def test_max_seq_len_is_a_multiple_of_block_size(self, max_seq_len, kvcache_block_size):
         from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
 
-        with pytest.raises(ValueError, match="must be a multiple of"):
+        with pytest.raises(ValueError, match="must be a multiple of `kvcache_block_size`"):
             validate_attention_method(
                 attn_impl="flash_attn",
-                kvcache_partition_len=kvcache_partition_len,
-                kvcache_block_size=kvcache_partition_len,
+                kvcache_partition_len=kvcache_block_size,
+                kvcache_block_size=kvcache_block_size,
                 max_seq_len=max_seq_len,
             )
 

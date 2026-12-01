@@ -16,16 +16,6 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def get_default_flash_partition_len(npu: str | None = None) -> int:
-    """Default flash-attention partition length of the target NPU family; ATOM's applies when no NPU resolves."""
-    npu = resolve_npu_or_none(npu)
-    if npu is None or npu.startswith("RBLN-CA"):
-        return 16_384
-    if npu.startswith("RBLN-CR"):
-        return 8_192
-    raise ValueError(f"Unknown npu name: {npu}")
-
-
 def set_default_values(
     attn_impl: str | None = None,
     kvcache_partition_len: int | None = None,
@@ -54,8 +44,12 @@ def set_default_values(
                 "`attn_impl` has been automatically switched to 'flash_attn'."
             )
 
-    if kvcache_partition_len is None and attn_impl == "flash_attn":
-        kvcache_partition_len = get_default_flash_partition_len(npu)
+    if attn_impl == "flash_attn" and kvcache_partition_len is None:
+        if kvcache_block_size is None:
+            raise ValueError(
+                "`kvcache_block_size` (or `kvcache_partition_len`) must be set when `attn_impl` is 'flash_attn'."
+            )
+        kvcache_partition_len = kvcache_block_size
 
     if kvcache_block_size is None:
         if attn_impl == "eager":
@@ -75,12 +69,6 @@ def validate_attention_method(
     if attn_impl not in ["eager", "flash_attn"]:
         raise ValueError(f"Unknown `attn_impl` : {attn_impl}. (Available : 'eager', 'flash_attn`)")
 
-    if attn_impl == "flash_attn" and max_seq_len % kvcache_partition_len != 0:
-        raise ValueError(
-            f"`max_seq_len` ({max_seq_len}) must be a multiple of `kvcache_partition_len` ({kvcache_partition_len}) "
-            f"when using 'flash_attn'. Please adjust either value to meet this requirement."
-        )
-
     if kvcache_block_size is not None:
         if attn_impl == "flash_attn" and kvcache_partition_len != kvcache_block_size:
             raise ValueError(
@@ -91,6 +79,12 @@ def validate_attention_method(
             raise ValueError(
                 f" When using 'eager attention', the `kvcache_block_size` ({kvcache_block_size})  "
                 f"must always be set equal to the `max_seq_len` {max_seq_len}."
+            )
+
+        if max_seq_len % kvcache_block_size != 0:
+            raise ValueError(
+                f"`max_seq_len` ({max_seq_len}) must be a multiple of `kvcache_block_size` ({kvcache_block_size}). "
+                "Please adjust either value to meet this requirement."
             )
 
 

@@ -39,6 +39,7 @@ class RBLNColQwen2ForRetrievalConfig(RBLNDecoderOnlyModelConfig):
                 },
                 "max_seq_len": 32_768,
                 "attn_impl": "flash_attn",
+                "kvcache_block_size": 16_384,
                 "num_devices": 4,
                 "device": [0, 1, 2, 3],
                 "output_hidden_states": False,

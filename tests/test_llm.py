@@ -880,7 +880,11 @@ class TestIdefics3ForConditionalGeneration(LLMTest.TestLLM):
     RBLN_CLASS = RBLNIdefics3ForConditionalGeneration
     HF_MODEL_ID = "hf-internal-testing/tiny-random-Idefics3ForConditionalGeneration"
     PROMPT = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": "Describe this image."}]}]
-    RBLN_CLASS_KWARGS = {"rbln_config": {"text_model": {"use_inputs_embeds": True, "attn_impl": "flash_attn"}}}
+    RBLN_CLASS_KWARGS = {
+        "rbln_config": {
+            "text_model": {"use_inputs_embeds": True, "attn_impl": "flash_attn", "kvcache_block_size": 16_384}
+        }
+    }
     HF_CONFIG_KWARGS = {}  # Initialize empty to avoid sharing with other classes
     IS_MULTIMODAL = True
 
