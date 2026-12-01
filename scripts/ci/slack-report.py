@@ -52,7 +52,7 @@ def failed_tests() -> dict[str, list[str]]:
                 timeout=120,
             )
         except (OSError, subprocess.SubprocessError):
-            return []
+            return {}
         groups: dict[str, set[str]] = {}
         for path in Path(tmp).rglob("junit-*.xml"):
             try:
@@ -157,7 +157,7 @@ def main() -> int:
         {"type": "section", "fields": [{"type": "mrkdwn", "text": "*BC*"}, {"type": "mrkdwn", "text": bc_status}]},
     ]
 
-    tests = failed_tests() if (pytest_failed or bc_failed) else []
+    tests = failed_tests() if (pytest_failed or bc_failed) else {}
 
     print(f"{title}\n  pytest: {pytest_status}\n  BC: {bc_status}")
     for step, names in tests.items():
