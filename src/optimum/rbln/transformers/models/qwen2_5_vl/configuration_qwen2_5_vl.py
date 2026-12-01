@@ -45,7 +45,7 @@ class RBLNQwen2_5_VLForConditionalGenerationConfig(RBLNDecoderOnlyModelForCausal
             ValueError: If `use_inputs_embeds` is False.
             ValueError: If the visual configuration is provided but contains invalid settings, such as an invalid max_seq_len (e.g., not a positive integer, not a multiple of the window-based attention unit, or insufficient for the expected resolution).
             ValueError: If visual is None and no default vision configuration can be inferred for the model architecture.
-            ValueError: If any inherited parameters violate constraints defined in the parent class, such as batch_size not being a positive integer, prefill_chunk_size not being divisible by 64, or max_seq_len not meeting requirements for Flash Attention.
+            ValueError: If any inherited parameters violate constraints defined in the parent class, such as batch_size not being a positive integer, prefill_chunk_size not being a positive integer, or max_seq_len not meeting requirements for Flash Attention.
         """
         super().__init__(use_inputs_embeds=use_inputs_embeds, **kwargs)
         if not self.use_inputs_embeds:

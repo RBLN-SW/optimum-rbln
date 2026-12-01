@@ -104,7 +104,7 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
                 for the model compilation. Defaults to None (no LoRA).
             prefill_chunk_size (int | None): The chunk size used during the prefill phase for
                 processing input sequences. When unset, it is resolved at compile time to 512 on
-                RBLN-CR NPUs and 128 otherwise. Must be a positive integer divisible by 64.
+                RBLN-CR NPUs and 128 otherwise. Must be a positive integer.
                 Affects prefill performance and memory usage.
             kvcache_num_blocks (int | None): The total number of blocks to allocate for the
                 PagedAttention KV cache at compile time. Defaults to 0 (automatically determined).
@@ -139,7 +139,7 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
 
         Raises:
             ValueError: If `batch_size` is not a positive integer.
-            ValueError: If `prefill_chunk_size` is not a positive integer divisible by 64.
+            ValueError: If `prefill_chunk_size` is not a positive integer.
             ValueError: If `max_seq_len` cannot be determined and is required.
             ValueError: If attention parameter constraints are violated (e.g., `max_seq_len` vs
                 `kvcache_partition_len` for flash attention).

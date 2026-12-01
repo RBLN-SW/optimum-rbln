@@ -42,8 +42,8 @@ def set_default_values(
     if prefill_chunk_size is None:
         # RBLN-CR NPUs use a larger prefill chunk for better prefill performance.
         prefill_chunk_size = 512 if "RBLN-CR" in (npu or "") else 128
-    if prefill_chunk_size % 64 != 0 or prefill_chunk_size <= 0:
-        raise ValueError("`prefill_chunk_size` must be a positive integer divisible by 64.")
+    if prefill_chunk_size <= 0:
+        raise ValueError("`prefill_chunk_size` must be a positive integer.")
 
     if kvcache_partition_len is not None:
         if attn_impl == "eager":

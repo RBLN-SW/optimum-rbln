@@ -397,10 +397,14 @@ class TestPrefillChunkSizeDefault:
     def test_explicit_value_wins_over_npu_default(self):
         assert self._resolve(prefill_chunk_size=256, npu="RBLN-CR03") == 256
 
-    @pytest.mark.parametrize("invalid_chunk_size", [100, 0, -64])
-    def test_invalid_value_raises(self, invalid_chunk_size):
-        with pytest.raises(ValueError, match="divisible by 64"):
+    @pytest.mark.parametrize("invalid_chunk_size", [0, -64])
+    def test_non_positive_value_raises(self, invalid_chunk_size):
+        with pytest.raises(ValueError, match="positive integer"):
             self._resolve(prefill_chunk_size=invalid_chunk_size, npu="RBLN-CA22")
+
+    @pytest.mark.parametrize("chunk_size", [32, 100])
+    def test_alignment_is_left_to_the_compiler(self, chunk_size):
+        assert self._resolve(prefill_chunk_size=chunk_size, npu="RBLN-CA22") == chunk_size
 
 
 class TestFlashPartitionDefault:
