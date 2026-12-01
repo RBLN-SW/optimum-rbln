@@ -25,7 +25,7 @@ import torch
 from packaging.version import Version
 
 from .__version__ import __version__
-from .utils.deprecation import deprecate_kwarg, warn_deprecated_npu
+from .utils.deprecation import warn_deprecated_npu
 from .utils.logging import get_logger
 from .utils.runtime_utils import ContextRblnConfig
 
@@ -604,12 +604,6 @@ class RBLNModelConfig(RBLNSerializableConfigProtocol):
             init_kwargs = from_predecessor
             init_kwargs.update(submodule_config)
 
-            # Drop the inherited `num_devices` so a submodule using the deprecated
-            # `tensor_parallel_size` alias isn't shadowed by it; an explicit submodule
-            # `num_devices` already wins on its own.
-            if "tensor_parallel_size" in submodule_config and "num_devices" not in submodule_config:
-                init_kwargs.pop("num_devices", None)
-
             if force_kwargs:
                 for key, value in kwargs.items():
                     if key in init_kwargs:
@@ -698,20 +692,6 @@ class RBLNModelConfig(RBLNSerializableConfigProtocol):
 
         super().__setattr__(key, value)
 
-    @deprecate_kwarg(
-        old_name="tensor_parallel_size",
-        new_name="num_devices",
-        version="0.13.0",
-        raise_if_greater_or_equal_version=False,
-    )
-    @deprecate_kwarg(
-        old_name="_torch_dtype",
-        new_name="dtype",
-        version="0.13.0",
-        deprecated_type=torch.dtype,
-        value_replacer=RBLNCompileConfig.normalize_dtype,
-        raise_if_greater_or_equal_version=False,
-    )
     def __init__(
         self,
         cls_name: str | None = None,
@@ -812,16 +792,6 @@ class RBLNModelConfig(RBLNSerializableConfigProtocol):
                     )
 
             raise ValueError(f"Unexpected arguments: {kwargs.keys()}")
-
-    @property
-    def torch_dtype(self):
-        logger.warning_once("`torch_dtype` is deprecated. Use `dtype` instead.")
-        return self.dtype
-
-    @torch_dtype.setter
-    def torch_dtype(self, torch_dtype: str | torch.dtype):
-        logger.warning_once("`torch_dtype` is deprecated. Use `dtype` instead.")
-        self.dtype = torch_dtype
 
     @property
     def dtype(self):
