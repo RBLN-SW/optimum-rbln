@@ -88,9 +88,8 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             use_position_ids (bool | None): Whether to use position IDs. Defaults to False.
             attn_impl (str | None): Specifies the attention implementation to use.
                 See the "Attention Implementation (`attn_impl`)" section below for details.
-            kvcache_partition_len (int | None): Another name for `kvcache_block_size`. It stays accepted,
-                since configs saved by earlier versions carry it. See the "KV Cache Block Size
-                (`kvcache_block_size`)" section below for details.
+            kvcache_partition_len (int | None): Deprecated name for `kvcache_block_size`. See the
+                "KV Cache Block Size (`kvcache_block_size`)" section below for details.
             kvcache_block_size (int | None): Sets the size (in number of tokens) of each block
                 in the PagedAttention KV cache. See the "KV Cache Block Size (`kvcache_block_size`)"
                 section below for details.
@@ -163,9 +162,10 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
 
             - With `"eager"` it is `max_seq_len`. With `"flash_attn"` there is no default: set it explicitly.
             - `max_seq_len` must be a multiple of it.
-            - `kvcache_partition_len` is another name for the same value, as an argument and as an
-                attribute. It is kept for good, not scheduled for removal: configs saved by earlier
-                versions carry it. Passing both requires equal values.
+            - `kvcache_partition_len` is a deprecated name for the same value, as an argument and as an
+                attribute. It is removed at the next release that breaks backward compatibility; until
+                then configs saved by earlier versions, which carry it, keep loading. Passing both
+                requires equal values.
 
 
         KV Cache Number of Blocks:
@@ -234,7 +234,8 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
         if kvcache_partition_len is not None:
             if kvcache_block_size is None:
                 logger.warning_once(
-                    "`kvcache_partition_len` is another name for `kvcache_block_size`. Prefer `kvcache_block_size`."
+                    "`kvcache_partition_len` is deprecated and will be removed in a release that breaks backward "
+                    "compatibility. Use `kvcache_block_size`, which holds the same value."
                 )
                 kvcache_block_size = kvcache_partition_len
             elif kvcache_block_size != kvcache_partition_len:

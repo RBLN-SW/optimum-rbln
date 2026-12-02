@@ -7,6 +7,7 @@ import tempfile
 import pytest
 import rebel
 import torch
+from packaging.version import Version
 
 from optimum.rbln import (
     RBLNAutoConfig,
@@ -418,10 +419,11 @@ class TestKvcacheBlockSize:
 
 
 class TestPartitionLenAlias:
-    """`kvcache_partition_len` stays accepted for good as another name for `kvcache_block_size`.
+    """`kvcache_partition_len` is a deprecated name for `kvcache_block_size`, accepted until the next
+    release that breaks backward compatibility.
 
     Configs saved by earlier versions carry it and are loaded through the same constructor, so it
-    must never start raising on its own, whatever the version.
+    must not raise before then. `test_expires_when_backward_compatibility_breaks` ends it.
     """
 
     def test_alias_sets_the_block_size(self):
@@ -456,6 +458,19 @@ class TestPartitionLenAlias:
             saved = json.load(jsonf)
         assert saved["kvcache_block_size"] == 4_096
         assert "kvcache_partition_len" not in saved
+
+    @pytest.mark.parametrize("key", ["bc_pr_oldest_version", "bc_nightly_oldest_version"])
+    def test_expires_when_backward_compatibility_breaks(self, key):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(repo_root, ".github", "version.yaml")) as versions_file:
+            match = re.search(rf"^{key}:\s*v(\S+)", versions_file.read(), re.MULTILINE)
+        assert match, f"`{key}` not found in .github/version.yaml."
+        assert Version(match.group(1)) <= Version("0.13.0"), (
+            f"`{key}` moved past v0.13.0, so a release now stops loading older artifacts and "
+            "`kvcache_partition_len` expires. Remove it: delete the `kvcache_partition_len` argument, "
+            "property, and `warning_once` notice in `RBLNDecoderOnlyModelConfig`, this test class, "
+            "and the mentions in docstrings. Owner: rebel-jongho."
+        )
 
 
 class TestAttentionLayoutInvariants:
