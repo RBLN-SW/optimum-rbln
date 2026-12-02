@@ -31,7 +31,7 @@ class RBLNQwen3ForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
         max_seq_len=40960,
         num_devices=4,
         attn_impl="flash_attn",
-        kvcache_partition_len=8192
+        kvcache_block_size=8192
     )
 
     # Use the configuration with from_pretrained
@@ -60,7 +60,7 @@ class RBLNQwen3ModelConfig(RBLNDecoderOnlyModelConfig):
         max_seq_len=40960,
         num_devices=4,
         attn_impl="flash_attn",
-        kvcache_partition_len=8192
+        kvcache_block_size=8192
     )
 
     # Use the configuration with from_pretrained

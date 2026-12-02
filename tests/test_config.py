@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -356,7 +357,7 @@ class TestPrefillChunkSizeDefault:
     def _resolve(prefill_chunk_size=None, npu=None):
         from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        _, _, _, resolved_chunk_size = set_default_values(
+        _, _, resolved_chunk_size = set_default_values(
             attn_impl="eager", max_seq_len=4096, prefill_chunk_size=prefill_chunk_size, npu=npu
         )
         return resolved_chunk_size
@@ -389,21 +390,72 @@ class TestPrefillChunkSizeDefault:
         assert self._resolve(prefill_chunk_size=chunk_size, npu="RBLN-CA22") == chunk_size
 
 
-class TestFlashBlockSize:
-    """`kvcache_partition_len` is `kvcache_block_size` under another name: either one sets both."""
+class TestKvcacheBlockSize:
+    """`kvcache_block_size` is the one size of the KV cache layout, and it alone decides eager or flash."""
 
-    @pytest.mark.parametrize("size", [{"kvcache_block_size": 4_096}, {"kvcache_partition_len": 4_096}])
-    def test_either_name_sets_both(self, size):
+    @staticmethod
+    def _resolve(**kwargs):
         from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        attn_impl, partition_len, block_size, _ = set_default_values(attn_impl="flash_attn", max_seq_len=8_192, **size)
-        assert (attn_impl, partition_len, block_size) == ("flash_attn", 4_096, 4_096)
+        return set_default_values(max_seq_len=8_192, **kwargs)
 
     def test_flash_without_a_size_raises(self):
-        from optimum.rbln.transformers.modeling_attention_utils import set_default_values
-
         with pytest.raises(ValueError, match="kvcache_block_size"):
-            set_default_values(attn_impl="flash_attn", max_seq_len=32_768)
+            self._resolve(attn_impl="flash_attn")
+
+    @pytest.mark.parametrize("attn_impl", [None, "eager"])
+    def test_block_smaller_than_max_seq_len_selects_flash(self, attn_impl):
+        resolved_attn_impl, block_size, _ = self._resolve(attn_impl=attn_impl, kvcache_block_size=4_096)
+        assert (resolved_attn_impl, block_size) == ("flash_attn", 4_096)
+
+    def test_block_equal_to_max_seq_len_stays_eager(self):
+        attn_impl, block_size, _ = self._resolve(kvcache_block_size=8_192)
+        assert (attn_impl, block_size) == ("eager", 8_192)
+
+    def test_eager_block_defaults_to_max_seq_len(self):
+        attn_impl, block_size, _ = self._resolve()
+        assert (attn_impl, block_size) == ("eager", 8_192)
+
+
+class TestPartitionLenAlias:
+    """`kvcache_partition_len` stays accepted for good as another name for `kvcache_block_size`.
+
+    Configs saved by earlier versions carry it and are loaded through the same constructor, so it
+    must never start raising on its own, whatever the version.
+    """
+
+    def test_alias_sets_the_block_size(self):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096)
+        assert config.kvcache_block_size == 4_096
+        assert config.kvcache_partition_len == 4_096
+
+    def test_alias_attribute_sets_the_block_size(self):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192)
+        config.kvcache_partition_len = 4_096
+        assert config.kvcache_block_size == 4_096
+
+    @pytest.mark.parametrize(
+        "saved",
+        [
+            {"attn_impl": "flash_attn", "kvcache_partition_len": 4_096, "kvcache_block_size": 4_096},
+            {"attn_impl": None, "kvcache_partition_len": None, "kvcache_block_size": None},
+            {"attn_impl": "flash_attn", "kvcache_partition_len": 4_096},
+        ],
+    )
+    def test_configs_saved_by_earlier_versions_load(self, saved):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192, **saved)
+        assert config.kvcache_block_size == saved["kvcache_partition_len"]
+
+    def test_differing_values_raise(self):
+        with pytest.raises(ValueError, match="the two must be equal"):
+            RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096, kvcache_block_size=2_048)
+
+    def test_only_the_block_size_is_saved(self, tmp_path):
+        RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096).save(str(tmp_path))
+        with open(tmp_path / "rbln_config.json") as jsonf:
+            saved = json.load(jsonf)
+        assert saved["kvcache_block_size"] == 4_096
+        assert "kvcache_partition_len" not in saved
 
 
 class TestAttentionLayoutInvariants:
@@ -415,34 +467,20 @@ class TestAttentionLayoutInvariants:
 
         with pytest.raises(ValueError, match="must be a multiple of `kvcache_block_size`"):
             validate_attention_method(
-                attn_impl="flash_attn",
-                kvcache_partition_len=kvcache_block_size,
-                kvcache_block_size=kvcache_block_size,
-                max_seq_len=max_seq_len,
+                attn_impl="flash_attn", kvcache_block_size=kvcache_block_size, max_seq_len=max_seq_len
             )
 
-    @pytest.mark.parametrize(
-        ("attn_impl", "kvcache_partition_len", "match"),
-        [("flash_attn", 1_024, "equal to the `kvcache_partition_len`"), ("eager", None, "equal to the `max_seq_len`")],
-    )
-    def test_block_size_pairs_with_layout(self, attn_impl, kvcache_partition_len, match):
+    def test_eager_block_size_is_max_seq_len(self):
         from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
 
-        with pytest.raises(ValueError, match=match):
-            validate_attention_method(
-                attn_impl=attn_impl,
-                kvcache_partition_len=kvcache_partition_len,
-                kvcache_block_size=2_048,
-                max_seq_len=4_096,
-            )
+        with pytest.raises(ValueError, match="equal to the `max_seq_len`"):
+            validate_attention_method(attn_impl="eager", kvcache_block_size=2_048, max_seq_len=4_096)
 
     def test_unknown_attn_impl_raises(self):
         from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
 
         with pytest.raises(ValueError, match="Unknown `attn_impl`"):
-            validate_attention_method(
-                attn_impl="sdpa", kvcache_partition_len=1_024, kvcache_block_size=1_024, max_seq_len=4_096
-            )
+            validate_attention_method(attn_impl="sdpa", kvcache_block_size=1_024, max_seq_len=4_096)
 
     def test_sliding_window_cache_rejects_attention_mask(self):
         from optimum.rbln.transformers.modeling_attention_utils import validate_sliding_window

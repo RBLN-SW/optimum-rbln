@@ -88,9 +88,9 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             use_position_ids (bool | None): Whether to use position IDs. Defaults to False.
             attn_impl (str | None): Specifies the attention implementation to use.
                 See the "Attention Implementation (`attn_impl`)" section below for details.
-            kvcache_partition_len (int | None): The same value as `kvcache_block_size` when using
-                "flash_attn". See the "KV Cache Partition Length (`kvcache_partition_len`)"
-                section below for details.
+            kvcache_partition_len (int | None): Another name for `kvcache_block_size`. It stays accepted,
+                since configs saved by earlier versions carry it. See the "KV Cache Block Size
+                (`kvcache_block_size`)" section below for details.
             kvcache_block_size (int | None): Sets the size (in number of tokens) of each block
                 in the PagedAttention KV cache. See the "KV Cache Block Size (`kvcache_block_size`)"
                 section below for details.
@@ -139,6 +139,7 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             ValueError: If `batch_size` is not a positive integer.
             ValueError: If `prefill_chunk_size` is not a positive integer.
             ValueError: If `max_seq_len` cannot be determined and is required.
+            ValueError: If `kvcache_partition_len` and `kvcache_block_size` are both set to different values.
             ValueError: If attention parameter constraints are violated (e.g., `max_seq_len` not a
                 multiple of `kvcache_block_size`, or `"flash_attn"` without a block size).
 
@@ -146,23 +147,25 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
         Attention Implementation:
             `attn_impl` determines the underlying attention mechanism used by the model.
 
-            - **`"eager"`** (Default if `kvcache_partition_len` is not set): Uses the standard PyTorch
-                attention implementation.
+            - **`"eager"`** (Default): Uses the standard PyTorch attention implementation. The KV cache is
+                a single block of `max_seq_len` tokens.
             - **`"flash_attn"`**: Utilizes an optimized Flash Attention implementation, beneficial for
-                longer sequences and potentially faster execution. If `kvcache_partition_len` is specified,
-                `attn_impl` automatically defaults to `"flash_attn"`. When using `"flash_attn"`, set
-                `kvcache_block_size` or `kvcache_partition_len`; the two must be equal.
+                longer sequences and potentially faster execution. Requires `kvcache_block_size`.
+                If `kvcache_block_size` is specified and differs from `max_seq_len`, `attn_impl`
+                automatically defaults to `"flash_attn"`.
 
             The choice impacts performance and memory usage, especially for long sequences.
 
 
-        KV Cache Partition Length:
-            `kvcache_partition_len` is relevant **only** when `attn_impl` is `"flash_attn"`.
+        KV Cache Block Size:
+            `kvcache_block_size` is the length (number of tokens) of each block of the PagedAttention
+            Key-Value (KV) cache.
 
-            - It is the same value as `kvcache_block_size`, the length (number of tokens) of each block of
-                the Key-Value (KV) cache. Setting either one sets both.
-            - There is no default: with `"flash_attn"`, set `kvcache_block_size` or `kvcache_partition_len`.
+            - With `"eager"` it is `max_seq_len`. With `"flash_attn"` there is no default: set it explicitly.
             - `max_seq_len` must be a multiple of it.
+            - `kvcache_partition_len` is another name for the same value, as an argument and as an
+                attribute. It is kept for good, not scheduled for removal: configs saved by earlier
+                versions carry it. Passing both requires equal values.
 
 
         KV Cache Number of Blocks:
@@ -228,8 +231,19 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
                 f"{self.lora_config.adapter_ids}. Max rank: {self.lora_config.max_lora_rank}"
             )
 
+        if kvcache_partition_len is not None:
+            if kvcache_block_size is None:
+                logger.warning_once(
+                    "`kvcache_partition_len` is another name for `kvcache_block_size`. Prefer `kvcache_block_size`."
+                )
+                kvcache_block_size = kvcache_partition_len
+            elif kvcache_block_size != kvcache_partition_len:
+                raise ValueError(
+                    f"`kvcache_partition_len` ({kvcache_partition_len}) is another name for `kvcache_block_size` "
+                    f"({kvcache_block_size}), so the two must be equal."
+                )
+
         self.attn_impl = attn_impl
-        self.kvcache_partition_len = kvcache_partition_len
         self.kvcache_block_size = kvcache_block_size
         self.prefill_chunk_size = prefill_chunk_size
         self.kvcache_num_blocks = kvcache_num_blocks if kvcache_num_blocks is not None else 0
@@ -292,6 +306,14 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
             raise ValueError("`phases` must be a list.")
         if not all(phase in get_args(PhaseType) for phase in phases):
             raise ValueError(f"All elements in `phases` must be of type `PhaseType`({get_args(PhaseType)}).")
+
+    @property
+    def kvcache_partition_len(self) -> int | None:
+        return self.kvcache_block_size
+
+    @kvcache_partition_len.setter
+    def kvcache_partition_len(self, value: int | None):
+        self.kvcache_block_size = value
 
     @property
     def use_global_attention(self) -> bool:

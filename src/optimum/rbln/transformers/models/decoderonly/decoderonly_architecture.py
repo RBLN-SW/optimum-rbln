@@ -394,7 +394,6 @@ class DecoderOnlyModel(nn.Module):
         self.layers = nn.ModuleList(layers)
         self.rbln_config = rbln_config
         self._phase = "prefill"
-        self.partition_len = rbln_config.kvcache_partition_len
         self.kvcache_block_size = rbln_config.kvcache_block_size
         self.max_seq_len = rbln_config.max_seq_len
         self.use_learned_pos_emb = use_learned_pos_emb
@@ -412,7 +411,7 @@ class DecoderOnlyModel(nn.Module):
 
     @property
     def attn_impl(self) -> str:
-        return "eager" if self.partition_len is None else "flash_attn"
+        return self.rbln_config.attn_impl
 
     @property
     def hidden_multiplier(self):
@@ -729,7 +728,6 @@ class DecoderOnlyAttention(nn.Module):
 
         self.is_sliding = is_sliding
         self.attn_impl = rbln_config.attn_impl if not is_sliding else "eager"
-        self.kvcache_partition_len = getattr(rbln_config, "kvcache_partition_len", None)
         self.kvcache_block_size = rbln_config.sliding_window if is_sliding else rbln_config.kvcache_block_size
         self.lora_config = rbln_config.lora_config
 
@@ -791,16 +789,7 @@ class DecoderOnlyAttention(nn.Module):
                 self.num_key_value_heads,
                 rbln_config=self.rbln_config,
             )
-        elif self.attn_impl == "flash_attn":
-            return FlashAttentionOp(
-                self.num_heads,
-                self.head_dim,
-                self.num_key_value_heads,
-                self.kvcache_partition_len,
-                rbln_config=self.rbln_config,
-                is_sliding=False,
-            )
-        elif self.attn_impl == "eager":
+        elif self.attn_impl in ("flash_attn", "eager"):
             return AttentionOp(
                 self.num_heads,
                 self.head_dim,
@@ -1055,26 +1044,6 @@ class AttentionOp(nn.Module):
         attn_output = attn_output.reshape(batch_size, -1, self.num_heads * self.head_dim)
 
         return attn_output
-
-
-class FlashAttentionOp(AttentionOp):
-    def __init__(
-        self,
-        num_heads: int,
-        head_dim: int,
-        num_key_value_heads: int,
-        kvcache_partition_len: int,
-        rbln_config: Optional["RBLNDecoderOnlyModelConfig"] = None,
-        is_sliding: bool = False,
-    ):
-        super().__init__(
-            num_heads=num_heads,
-            head_dim=head_dim,
-            num_key_value_heads=num_key_value_heads,
-            rbln_config=rbln_config,
-            is_sliding=is_sliding,
-        )
-        self.kvcache_partition_size = kvcache_partition_len
 
 
 class SlidingWindowAttentionOp(AttentionOp):

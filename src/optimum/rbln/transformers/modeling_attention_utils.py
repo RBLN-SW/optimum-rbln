@@ -18,12 +18,11 @@ logger = get_logger()
 
 def set_default_values(
     attn_impl: str | None = None,
-    kvcache_partition_len: int | None = None,
     kvcache_block_size: int | None = None,
     max_seq_len: int | None = None,
     prefill_chunk_size: int | None = None,
     npu: str | None = None,
-) -> tuple[str, int | None, int | None, int]:
+) -> tuple[str, int | None, int]:
     if attn_impl is None:
         attn_impl = "eager"
 
@@ -35,34 +34,23 @@ def set_default_values(
     if prefill_chunk_size <= 0:
         raise ValueError("`prefill_chunk_size` must be a positive integer.")
 
-    if kvcache_partition_len is not None:
-        if attn_impl == "eager":
-            attn_impl = "flash_attn"
-            logger.warning(
-                "A non-null `kvcache_partition_len` was provided, but `attn_impl` was not explicitly set or "
-                "set to 'eager'. Since KV cache partitioning is only supported with flash attention, "
-                "`attn_impl` has been automatically switched to 'flash_attn'."
-            )
-
-    if attn_impl == "flash_attn" and kvcache_partition_len is None:
-        if kvcache_block_size is None:
-            raise ValueError(
-                "`kvcache_block_size` (or `kvcache_partition_len`) must be set when `attn_impl` is 'flash_attn'."
-            )
-        kvcache_partition_len = kvcache_block_size
-
     if kvcache_block_size is None:
-        if attn_impl == "eager":
-            kvcache_block_size = max_seq_len
-        else:
-            kvcache_block_size = kvcache_partition_len
+        if attn_impl == "flash_attn":
+            raise ValueError("`kvcache_block_size` must be set when `attn_impl` is 'flash_attn'.")
+        kvcache_block_size = max_seq_len
+    elif attn_impl == "eager" and kvcache_block_size != max_seq_len:
+        attn_impl = "flash_attn"
+        logger.warning(
+            f"`kvcache_block_size` ({kvcache_block_size}) differs from `max_seq_len` ({max_seq_len}), so the KV "
+            "cache spans several blocks, which only flash attention supports. "
+            "`attn_impl` has been automatically switched to 'flash_attn'."
+        )
 
-    return attn_impl, kvcache_partition_len, kvcache_block_size, prefill_chunk_size
+    return attn_impl, kvcache_block_size, prefill_chunk_size
 
 
 def validate_attention_method(
     attn_impl: str,
-    kvcache_partition_len: int,
     kvcache_block_size: int,
     max_seq_len: int,
 ) -> None:
@@ -70,12 +58,7 @@ def validate_attention_method(
         raise ValueError(f"Unknown `attn_impl` : {attn_impl}. (Available : 'eager', 'flash_attn`)")
 
     if kvcache_block_size is not None:
-        if attn_impl == "flash_attn" and kvcache_partition_len != kvcache_block_size:
-            raise ValueError(
-                f" When using 'flash attention', the `kvcache_block_size` ({kvcache_block_size})  "
-                f"must always be set equal to the `kvcache_partition_len` {kvcache_partition_len}."
-            )
-        elif attn_impl == "eager" and kvcache_block_size != max_seq_len:
+        if attn_impl == "eager" and kvcache_block_size != max_seq_len:
             raise ValueError(
                 f" When using 'eager attention', the `kvcache_block_size` ({kvcache_block_size})  "
                 f"must always be set equal to the `max_seq_len` {max_seq_len}."

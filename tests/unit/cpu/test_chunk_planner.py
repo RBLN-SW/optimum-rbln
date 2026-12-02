@@ -43,13 +43,7 @@ def test_no_chunk_straddles_a_block_edge():
         assert start // 1024 == (start + chunk["chunk_size"] - 1) // 1024
 
 
-def test_planner_reads_the_block_size_not_the_partition_len():
-    assert _plan(kvcache_block_size=1024, kvcache_partition_len=2048) == _plan(
-        kvcache_block_size=1024, kvcache_partition_len=1024
-    )
-
-
 def test_single_block_needs_no_padding():
-    _, padded, _ = _plan(kvcache_block_size=4096, kvcache_partition_len=None)
+    _, padded, _ = _plan(kvcache_block_size=4096)
 
     assert padded == 0

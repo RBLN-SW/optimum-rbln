@@ -503,12 +503,10 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
 
         (
             rbln_config.attn_impl,
-            rbln_config.kvcache_partition_len,
             rbln_config.kvcache_block_size,
             rbln_config.prefill_chunk_size,
         ) = set_default_values(
             attn_impl=rbln_config.attn_impl,
-            kvcache_partition_len=rbln_config.kvcache_partition_len,
             kvcache_block_size=rbln_config.kvcache_block_size,
             max_seq_len=rbln_config.max_seq_len,
             prefill_chunk_size=rbln_config.prefill_chunk_size,
@@ -517,7 +515,6 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
 
         validate_attention_method(
             attn_impl=rbln_config.attn_impl,
-            kvcache_partition_len=rbln_config.kvcache_partition_len,
             kvcache_block_size=rbln_config.kvcache_block_size,
             max_seq_len=rbln_config.max_seq_len,
         )
