@@ -38,7 +38,7 @@ class RBLNAutoencoderKLCosmosConfig(RBLNModelConfig):
         vae_scale_factor_spatial: int | None = None,
         use_slicing: bool | None = None,
         nested_compile_region: bool = False,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ):
         """
         Args:

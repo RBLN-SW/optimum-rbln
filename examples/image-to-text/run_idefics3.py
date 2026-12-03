@@ -12,6 +12,7 @@ from optimum.rbln import RBLNIdefics3ForConditionalGeneration
 #
 #   optimum-rbln-cli --model-id HuggingFaceM4/Idefics3-8B-Llama3 -o Idefics3-8B-Llama3 \
 #       --text_model.attn_impl flash_attn --text_model.max_seq_len 8192 \
+#       --text_model.kvcache_block_size 4096 \
 #       --text_model.use_inputs_embeds True --text_model.num_devices 4 \
 #       --text_model.batch_size 1
 
@@ -39,6 +40,7 @@ def main():
             rbln_config={
                 "text_model": {
                     "attn_impl": "flash_attn",
+                    "kvcache_block_size": 16_384,
                     "max_seq_len": args.max_seq_len,
                     "use_inputs_embeds": True,
                     "num_devices": args.num_devices,

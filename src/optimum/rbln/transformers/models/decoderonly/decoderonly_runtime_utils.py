@@ -677,7 +677,7 @@ class RBLNDecoderOnlyChunkedMultimodalPrefillMixin:
     # must (a) route vision soft-token runs to a bidirectional `image_prefill` graph while text
     # goes to the causal `prefill` graph, (b) tight-pack chunks so a run shorter than its chunk does
     # not waste KV-cache slots (the next chunk / decode overwrites the masked dead tail), and
-    # (c) keep each chunk's KV write inside a single `kvcache_partition_len` partition.
+    # (c) keep each chunk's KV write inside a single KV-cache block.
     #
     # Subclasses provide the runtime registry (`self.prefill` for text, plus `self.image_prefill` —
     # a single bidirectional runtime by default; override `_select_image_prefill_runtime` and
@@ -793,13 +793,13 @@ class RBLNDecoderOnlyChunkedMultimodalPrefillMixin:
         # Chunks are tight-packed: a run shorter than its chunk does NOT occupy a full chunk.
         # The next chunk starts right after the current run's valid tokens and overwrites the
         # masked dead tail the current chunk wrote. Only one kind of padding remains:
-        # partition-alignment padding (a chunk may not straddle a kvcache_partition_len boundary).
+        # block-alignment padding (a chunk may not straddle a `kvcache_block_size` boundary).
         #
         # Returns:
         #   plan: list of per-chunk dicts (step, chunk_size, num_processed, is_image_prefill, padded_before).
         #   total_padded: final accumulated padded_cache_lengths.
         #   alloc_len: highest cache slot (exclusive) touched, used to size block allocation.
-        partition_len = self.rbln_config.kvcache_partition_len
+        block_size = self.rbln_config.kvcache_block_size
         use_tt = self.rbln_config.use_image_prefill and token_type_ids is not None
 
         plan = []
@@ -821,10 +821,9 @@ class RBLNDecoderOnlyChunkedMultimodalPrefillMixin:
                 chunk_size = self.rbln_config.prefill_chunk_size
                 run_len = _run_length_from(token_type_ids, step, value=0, cap=chunk_size) if use_tt else chunk_size
 
-            if partition_len is not None:
-                offset_in_partition = (step + padded) % partition_len
-                if offset_in_partition + chunk_size > partition_len:
-                    padded += partition_len - offset_in_partition
+            offset_in_block = (step + padded) % block_size
+            if offset_in_block + chunk_size > block_size:
+                padded += block_size - offset_in_block
 
             is_last_chunk = step + run_len >= query_length
             if is_last_chunk:
@@ -854,7 +853,7 @@ class RBLNDecoderOnlyChunkedMultimodalPrefillMixin:
         attention_mask: torch.Tensor | None,
     ) -> torch.Tensor | None:
         # During prefill, the tight-pack plan may touch cache slots past `query_length` (trailing
-        # chunk write-extent + partition-alignment padding). Extend cache_position so the page table
+        # chunk write-extent + block-alignment padding). Extend cache_position so the page table
         # reserves those slots. Returns cache_position unchanged for decode or non-multimodal prefill.
         alloc_cache_position = cache_position
         if (
@@ -875,7 +874,7 @@ class RBLNDecoderOnlyChunkedMultimodalPrefillMixin:
                 raise ValueError(
                     f"Chunked prefill requires {alloc_len} KV-cache slots (input length "
                     f"{query_length} plus {alloc_len - query_length} slots of trailing chunk_size "
-                    f"write-extent overhang and partition-alignment padding), which exceeds max_seq_len "
+                    f"write-extent overhang and block-alignment padding), which exceeds max_seq_len "
                     f"({self.rbln_config.max_seq_len}). Increase max_seq_len or reduce the input length."
                 )
             if alloc_len > query_length:

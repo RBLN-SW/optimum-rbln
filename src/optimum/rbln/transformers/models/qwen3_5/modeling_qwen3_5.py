@@ -312,7 +312,7 @@ class RBLNQwen3_5ForCausalLM(RBLNQwen3_5TextModel, RBLNDecoderOnlyModelForCausal
             export=True,
             rbln_config={
                 "num_devices": 1,
-                "kvcache_partition_len": 4096,
+                "kvcache_block_size": 4096,
                 "max_seq_len": 8192,
                 "device": 0,
             },
@@ -748,7 +748,7 @@ class RBLNQwen3_5ForConditionalGeneration(RBLNQwenVLBatchSortMixin, RBLNQwen3_5M
                     "device": [0, 1, 2, 3, 4, 5, 6, 7],
                 },
                 "num_devices": 8,
-                "kvcache_partition_len": 16384,
+                "kvcache_block_size": 16384,
                 "max_seq_len": 262144,
                 "device": [0, 1, 2, 3, 4, 5, 6, 7],
             },

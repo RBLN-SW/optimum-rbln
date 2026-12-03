@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -6,6 +7,7 @@ import tempfile
 import pytest
 import rebel
 import torch
+from packaging.version import Version
 
 from optimum.rbln import (
     RBLNAutoConfig,
@@ -228,26 +230,8 @@ def test_logits_to_keep_zero_survives_construction_and_reload(tmp_path):
     assert RBLNLlamaForCausalLMConfig().logits_to_keep == 1
 
 
-def test_num_devices_deprecated_alias():
-    """`tensor_parallel_size` is the deprecated alias of `num_devices` and must still map through."""
-    cfg = RBLNMistralForCausalLMConfig(num_devices=4)
-    assert cfg.num_devices == 4
-
-    legacy = RBLNMistralForCausalLMConfig(tensor_parallel_size=4)
-    assert legacy.num_devices == 4
-    assert not hasattr(legacy, "tensor_parallel_size")
-
-
-def test_submodule_config_dict_deprecated_tensor_parallel_size():
-    """Regression: a nested submodule dict using the deprecated `tensor_parallel_size` alias
-    must still set `num_devices`. The parent's inherited `num_devices` previously shadowed it,
-    so TP sharding was silently dropped (leading to DRAM OOM)."""
+def test_submodule_config_dict_num_devices():
     parent = RBLNMistralForCausalLMConfig()  # num_devices unset -> None
-    sub = parent.initialize_submodule_config(
-        submodule_config={"cls_name": "RBLNMistralForCausalLMConfig", "tensor_parallel_size": 4}
-    )
-    assert sub.num_devices == 4
-    assert not hasattr(sub, "tensor_parallel_size")
 
     # An explicit `num_devices` in the submodule keeps winning.
     sub_new = parent.initialize_submodule_config(
@@ -311,7 +295,7 @@ def test_colqwen2_submodule_only_kwargs_no_conflict():
         {"rbln_nonexistent_param": "value"},
         {"rbln_image_size": "not_an_integer"},  # Type error
         {"rbln_batch_size": -1},  # Negative value
-        {"rbln_tensor_parallel_size": 32},  # deprecated alias of num_devices; too many devices is unsupported
+        {"rbln_num_devices": 32},  # too many devices is unsupported
         {"rbln_npu": "RBLN-Unknown"},  # NPU is not supported
         {"rbln_device": 32},  # Device is not supported
     ],
@@ -319,9 +303,9 @@ def test_colqwen2_submodule_only_kwargs_no_conflict():
 def test_invalid_config_parameters(model_id, invalid_param):
     """Test robust handling of various invalid configuration parameters."""
     # check invaild params
-    if "rbln_tensor_parallel_size" in invalid_param:
-        if rebel.device_count() <= invalid_param["rbln_tensor_parallel_size"]:
-            pytest.skip("Sufficient devices for invalid tensor_parallel_size check")
+    if "rbln_num_devices" in invalid_param:
+        if rebel.device_count() <= invalid_param["rbln_num_devices"]:
+            pytest.skip("Sufficient devices for invalid num_devices check")
 
     if "rbln_device" in invalid_param:
         if rebel.device_count() - 1 <= invalid_param["rbln_device"]:
@@ -374,7 +358,7 @@ class TestPrefillChunkSizeDefault:
     def _resolve(prefill_chunk_size=None, npu=None):
         from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        _, _, _, resolved_chunk_size = set_default_values(
+        _, _, resolved_chunk_size = set_default_values(
             attn_impl="eager", max_seq_len=4096, prefill_chunk_size=prefill_chunk_size, npu=npu
         )
         return resolved_chunk_size
@@ -397,108 +381,136 @@ class TestPrefillChunkSizeDefault:
     def test_explicit_value_wins_over_npu_default(self):
         assert self._resolve(prefill_chunk_size=256, npu="RBLN-CR03") == 256
 
-    @pytest.mark.parametrize("invalid_chunk_size", [100, 0, -64])
-    def test_invalid_value_raises(self, invalid_chunk_size):
-        with pytest.raises(ValueError, match="divisible by 64"):
+    @pytest.mark.parametrize("invalid_chunk_size", [0, -64])
+    def test_non_positive_value_raises(self, invalid_chunk_size):
+        with pytest.raises(ValueError, match="positive integer"):
             self._resolve(prefill_chunk_size=invalid_chunk_size, npu="RBLN-CA22")
 
+    @pytest.mark.parametrize("chunk_size", [32, 100])
+    def test_alignment_is_left_to_the_compiler(self, chunk_size):
+        assert self._resolve(prefill_chunk_size=chunk_size, npu="RBLN-CA22") == chunk_size
 
-class TestAttentionLimits:
-    """Per-NPU-family bounds on the extent of the KV cache's dynamic axis (ATOM 32k / REBEL 16k)."""
+
+class TestKvcacheBlockSize:
+    """`kvcache_block_size` is the one size of the KV cache layout, and it alone decides eager or flash."""
 
     @staticmethod
-    def _validate(attn_impl, max_seq_len, kvcache_partition_len=None, npu=None):
-        from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
-
-        validate_attention_method(
-            attn_impl=attn_impl,
-            kvcache_partition_len=kvcache_partition_len,
-            kvcache_block_size=max_seq_len if attn_impl == "eager" else kvcache_partition_len,
-            max_seq_len=max_seq_len,
-            npu=npu,
-        )
-
-    def test_family_resolution(self, monkeypatch):
-        from optimum.rbln.transformers.modeling_attention_utils import get_attention_limits
-
-        assert get_attention_limits("RBLN-CA22").name == "ATOM"
-        assert get_attention_limits("RBLN-CR13").name == "REBEL"
-        with pytest.raises(ValueError, match="Unknown npu name"):
-            get_attention_limits("RBLN-XX99")
-
-        monkeypatch.setattr(rebel, "npu_is_available", lambda *args: True)
-        monkeypatch.setattr(rebel, "get_npu_name", lambda *args: "RBLN-CR13")
-        assert get_attention_limits().name == "REBEL"
-        assert get_attention_limits("RBLN-CA22").name == "ATOM"
-
-        monkeypatch.setattr(rebel, "npu_is_available", lambda *args: False)
-        assert get_attention_limits().name == "ATOM"
-
-    @pytest.mark.parametrize(("npu", "cap"), [("RBLN-CA22", 32_768), ("RBLN-CR13", 16_384)])
-    def test_eager_max_seq_len_cap(self, npu, cap):
-        # REBEL rejecting 32_768 here is deploy #1443, which aborted the compiler instead.
-        self._validate("eager", cap, npu=npu)
-        with pytest.raises(ValueError, match=f"limit of {cap}"):
-            self._validate("eager", 2 * cap, npu=npu)
-
-    @pytest.mark.parametrize(("npu", "cap"), [("RBLN-CA22", 32_768), ("RBLN-CR13", 16_384)])
-    def test_flash_partition_len_range(self, npu, cap):
-        self._validate("flash_attn", 2 * cap, kvcache_partition_len=cap, npu=npu)
-        with pytest.raises(ValueError, match="supported range"):
-            self._validate("flash_attn", 4 * cap, kvcache_partition_len=2 * cap, npu=npu)
-        with pytest.raises(ValueError, match="supported range"):
-            self._validate("flash_attn", 4_096, kvcache_partition_len=512, npu=npu)
-
-    @pytest.mark.parametrize(("npu", "default"), [("RBLN-CA22", 16_384), ("RBLN-CR13", 8_192)])
-    def test_flash_partition_len_default(self, npu, default):
+    def _resolve(**kwargs):
         from optimum.rbln.transformers.modeling_attention_utils import set_default_values
 
-        attn_impl, partition_len, block_size, _ = set_default_values(
-            attn_impl="flash_attn", max_seq_len=65_536, npu=npu
-        )
-        assert (attn_impl, partition_len, block_size) == ("flash_attn", default, default)
+        return set_default_values(max_seq_len=8_192, **kwargs)
 
-    @pytest.mark.parametrize("npu", ["RBLN-CA22", "RBLN-CR13"])
-    def test_record_is_self_consistent(self, npu):
-        from optimum.rbln.transformers.modeling_attention_utils import get_attention_limits
+    def test_flash_without_a_size_raises(self):
+        with pytest.raises(ValueError, match="kvcache_block_size"):
+            self._resolve(attn_impl="flash_attn")
 
-        limits = get_attention_limits(npu)
-        assert limits.min_flash_partition_len <= limits.default_flash_partition_len
-        assert limits.default_flash_partition_len <= limits.max_flash_partition_len
-        assert limits.min_flash_max_seq_len == 2 * limits.min_flash_partition_len
+    @pytest.mark.parametrize("attn_impl", [None, "eager"])
+    def test_block_smaller_than_max_seq_len_selects_flash(self, attn_impl):
+        resolved_attn_impl, block_size, _ = self._resolve(attn_impl=attn_impl, kvcache_block_size=4_096)
+        assert (resolved_attn_impl, block_size) == ("flash_attn", 4_096)
+
+    def test_block_equal_to_max_seq_len_stays_eager(self):
+        attn_impl, block_size, _ = self._resolve(kvcache_block_size=8_192)
+        assert (attn_impl, block_size) == ("eager", 8_192)
+
+    def test_eager_block_defaults_to_max_seq_len(self):
+        attn_impl, block_size, _ = self._resolve()
+        assert (attn_impl, block_size) == ("eager", 8_192)
+
+
+class TestPartitionLenAlias:
+    """`kvcache_partition_len` is a deprecated name for `kvcache_block_size`, accepted until the next
+    release that breaks backward compatibility.
+
+    Configs saved by earlier versions carry it and are loaded through the same constructor, so it
+    must not raise before then. `test_expires_when_backward_compatibility_breaks` ends it.
+    """
+
+    def test_alias_sets_the_block_size(self):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096)
+        assert config.kvcache_block_size == 4_096
+        assert config.kvcache_partition_len == 4_096
+
+    def test_alias_attribute_sets_the_block_size(self):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192)
+        config.kvcache_partition_len = 4_096
+        assert config.kvcache_block_size == 4_096
 
     @pytest.mark.parametrize(
-        ("npu", "prefill_chunk_size", "bound"), [("RBLN-CA22", 128, 32_640), ("RBLN-CR13", 512, 32_255)]
+        "saved",
+        [
+            {"attn_impl": "flash_attn", "kvcache_partition_len": 4_096, "kvcache_block_size": 4_096},
+            {"attn_impl": None, "kvcache_partition_len": None, "kvcache_block_size": None},
+            {"attn_impl": "flash_attn", "kvcache_partition_len": 4_096},
+        ],
     )
-    def test_sliding_window_bound(self, npu, prefill_chunk_size, bound):
+    def test_configs_saved_by_earlier_versions_load(self, saved):
+        config = RBLNLlamaForCausalLMConfig(max_seq_len=8_192, **saved)
+        assert config.kvcache_block_size == saved["kvcache_partition_len"]
+
+    def test_differing_values_raise(self):
+        with pytest.raises(ValueError, match="the two must be equal"):
+            RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096, kvcache_block_size=2_048)
+
+    def test_only_the_block_size_is_saved(self, tmp_path):
+        RBLNLlamaForCausalLMConfig(max_seq_len=8_192, kvcache_partition_len=4_096).save(str(tmp_path))
+        with open(tmp_path / "rbln_config.json") as jsonf:
+            saved = json.load(jsonf)
+        assert saved["kvcache_block_size"] == 4_096
+        assert "kvcache_partition_len" not in saved
+
+    @pytest.mark.parametrize("key", ["bc_pr_oldest_version", "bc_nightly_oldest_version"])
+    def test_expires_when_backward_compatibility_breaks(self, key):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(repo_root, ".github", "version.yaml")) as versions_file:
+            match = re.search(rf"^{key}:\s*v(\S+)", versions_file.read(), re.MULTILINE)
+        assert match, f"`{key}` not found in .github/version.yaml."
+        assert Version(match.group(1)) <= Version("0.13.0"), (
+            f"`{key}` moved past v0.13.0, so a release now stops loading older artifacts and "
+            "`kvcache_partition_len` expires. Remove it: delete the `kvcache_partition_len` argument, "
+            "property, and `warning_once` notice in `RBLNDecoderOnlyModelConfig`, this test class, "
+            "and the mentions in docstrings. Owner: rebel-jongho."
+        )
+
+
+class TestAttentionLayoutInvariants:
+    """Consistency rules of optimum's own KV cache layout. Hardware bounds are not checked here."""
+
+    @pytest.mark.parametrize(("max_seq_len", "kvcache_block_size"), [(4_096, 3_000), (1_024, 2_048)])
+    def test_max_seq_len_is_a_multiple_of_block_size(self, max_seq_len, kvcache_block_size):
+        from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
+
+        with pytest.raises(ValueError, match="must be a multiple of `kvcache_block_size`"):
+            validate_attention_method(
+                attn_impl="flash_attn", kvcache_block_size=kvcache_block_size, max_seq_len=max_seq_len
+            )
+
+    def test_eager_block_size_is_max_seq_len(self):
+        from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
+
+        with pytest.raises(ValueError, match="equal to the `max_seq_len`"):
+            validate_attention_method(attn_impl="eager", kvcache_block_size=2_048, max_seq_len=4_096)
+
+    def test_unknown_attn_impl_raises(self):
+        from optimum.rbln.transformers.modeling_attention_utils import validate_attention_method
+
+        with pytest.raises(ValueError, match="Unknown `attn_impl`"):
+            validate_attention_method(attn_impl="sdpa", kvcache_block_size=1_024, max_seq_len=4_096)
+
+    def test_sliding_window_cache_rejects_attention_mask(self):
         from optimum.rbln.transformers.modeling_attention_utils import validate_sliding_window
 
-        def validate(sliding_window):
+        with pytest.raises(ValueError, match="must be set to False"):
             validate_sliding_window(
                 RBLNLlamaForCausalLMConfig(
                     max_seq_len=8_192,
-                    sliding_window=sliding_window,
-                    prefill_chunk_size=prefill_chunk_size,
-                    npu=npu,
+                    cache_impl="sliding_window",
+                    sliding_window=4_096,
+                    use_attention_mask=True,
+                    prefill_chunk_size=128,
+                    npu="RBLN-CA22",
                 )
             )
-
-        validate(bound)
-        with pytest.raises(ValueError, match=f"at most {bound}"):
-            validate(bound + 1)
-
-
-def test_attention_limits_npu_wiring():
-    """Compile-time wiring: `rbln_config.npu` flows through `_update_attention_config` into the
-    NPU-aware limits. `update_rbln_config` runs before `get_compiled_model`, so pinning a REBEL
-    target rejects eager 32k without compiling anything."""
-    with pytest.raises(ValueError, match="REBEL limit of 16384"):
-        RBLNLlamaForCausalLM.from_pretrained(
-            "afmck/testing-llama-tiny",
-            export=True,
-            num_hidden_layers=1,
-            rbln_config={"npu": "RBLN-CR03", "create_runtimes": False, "max_seq_len": 32768},
-        )
 
 
 @pytest.mark.skip(reason="Compilation fails: cross-compiling for RBLN-CR03 on a CA25 runner, need to fix it")
@@ -550,44 +562,6 @@ def test_qwen_vl_parent_rejects_conflicting_vision_batch_size(parent_cls_name, v
     parent_cls = _import_config(parent_cls_name)
     with pytest.raises(ValueError, match="Parameter conflict for 'batch_size'"):
         parent_cls(max_seq_len=1024, visual={"cls_name": vision_cls_name, "max_seq_len": 256, "batch_size": 2})
-
-
-LOAD_VISUAL_RUNTIME_CONFIGS = [
-    ("RBLNQwen3VLForConditionalGenerationConfig", "RBLNQwen3VLVisionModelConfig"),
-    ("RBLNQwen3VLModelConfig", "RBLNQwen3VLVisionModelConfig"),
-    ("RBLNQwen3_5ForConditionalGenerationConfig", "RBLNQwen3_5VisionModelConfig"),
-    ("RBLNQwen3_5ModelConfig", "RBLNQwen3_5VisionModelConfig"),
-    ("RBLNQwen3_5MoeForConditionalGenerationConfig", "RBLNQwen3_5MoeVisionModelConfig"),
-    ("RBLNQwen3_5MoeModelConfig", "RBLNQwen3_5MoeVisionModelConfig"),
-]
-
-
-@pytest.mark.parametrize(("parent_cls_name", "vision_cls_name"), LOAD_VISUAL_RUNTIME_CONFIGS)
-def test_deprecated_load_visual_runtime(parent_cls_name, vision_cls_name):
-    """`_load_visual_runtime` is the deprecated spelling of `visual={"create_runtimes": ...}`, both as a
-    constructor kwarg and when the load path sets it after construction. Either way it must reach the visual
-    config (an instance or, at compile time, still a dict) without being serialized, and `get_load_overrides`
-    carries it only through `visual`, so a reload never applies the alias again."""
-    parent_cls = _import_config(parent_cls_name)
-    kwargs = {"max_seq_len": 1024, "use_inputs_embeds": True}
-
-    config = parent_cls(visual={"cls_name": vision_cls_name, "max_seq_len": 256}, **kwargs)
-    assert config.visual.create_runtimes is True
-    assert "_load_visual_runtime" not in config.get_load_overrides()
-    config._load_visual_runtime = False
-    assert config.visual.create_runtimes is False
-    assert "_load_visual_runtime" not in config._attributes_map
-
-    config = parent_cls(visual={"max_seq_len": 256}, **kwargs)
-    config._load_visual_runtime = False
-    assert config.visual["create_runtimes"] is False
-
-    config = parent_cls(visual={"cls_name": vision_cls_name, "max_seq_len": 256}, _load_visual_runtime=False, **kwargs)
-    assert config.visual.create_runtimes is False
-    assert "_load_visual_runtime" not in config._attributes_map
-    overrides = config.get_load_overrides()
-    assert "_load_visual_runtime" not in overrides
-    assert overrides["visual"]["create_runtimes"] is False
 
 
 def test_cosmos2_5_pipeline_owns_the_visual_tower_config():

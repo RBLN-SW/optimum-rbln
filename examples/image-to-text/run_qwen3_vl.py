@@ -12,7 +12,7 @@ from optimum.rbln import RBLNQwen3VLForConditionalGeneration
 #
 #   optimum-rbln-cli --model-id Qwen/Qwen3-VL-2B-Instruct -o Qwen3-VL-2B-Instruct \
 #       --visual.max_seq_len 1024 --max_seq_len 16384 \
-#       --kvcache_partition_len 8192 --num_devices 4
+#       --kvcache_block_size 8192 --num_devices 4
 
 
 def parse_args():
@@ -41,7 +41,7 @@ def main():
             rbln_config={
                 "visual": {"max_seq_len": 1024},
                 "max_seq_len": args.max_seq_len,
-                "kvcache_partition_len": 8192,
+                "kvcache_block_size": 8192,
                 "num_devices": args.num_devices,
             },
         )
