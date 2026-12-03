@@ -214,7 +214,7 @@ class RBLNIdefics3ForConditionalGeneration(RBLNModel, RBLNImageIndexedBatchSortM
                     "num_devices": 8,
                     "use_inputs_embeds": True,
                     "attn_impl": "flash_attn",
-                    "kvcache_partition_len": 16_384,
+                    "kvcache_block_size": 16_384,
                     "device": [0, 1, 2, 3, 4, 5, 6, 7],
                 },
             },

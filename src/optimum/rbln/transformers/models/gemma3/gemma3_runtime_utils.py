@@ -25,7 +25,7 @@ from ..decoderonly.modeling_decoderonly import RBLNRuntimeModel
 
 
 class RBLNGemma3RuntimeModel(RBLNDecoderOnlyChunkedMultimodalPrefillMixin, RBLNRuntimeModel):
-    # Gemma3 (text + image) chunked prefill. The tight-pack planning, partition alignment, and the
+    # Gemma3 (text + image) chunked prefill. The tight-pack planning, block alignment, and the
     # prefill/forward loop all come from RBLNDecoderOnlyChunkedMultimodalPrefillMixin; Gemma3 only
     # supplies the runtime registry and the per-chunk runtime argument order. Gemma3 compiles a
     # single image-prefill bucket and has no per-layer inputs, so it relies on the mixin defaults

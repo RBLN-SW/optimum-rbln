@@ -30,7 +30,7 @@ class RBLNLlama4ForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
 
     This configuration class is a subclass of RBLNDecoderOnlyModelForCausalLMConfig and accepts
     the same arguments. Refer to RBLNDecoderOnlyModelForCausalLMConfig for the full list of
-    options (for example `batch_size`, `max_seq_len`, `attn_impl`, `kvcache_partition_len`,
+    options (for example `batch_size`, `max_seq_len`, `attn_impl`, `kvcache_block_size`,
     `num_devices`, and `use_attention_mask`).
     """
 

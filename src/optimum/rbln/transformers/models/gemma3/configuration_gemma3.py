@@ -35,8 +35,8 @@ class RBLNGemma3ForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
             use_position_ids (bool | None): Whether or not to use `position_ids`, which is indices of positions of each input sequence tokens in the position embeddings.
             use_attention_mask (bool | None): Whether or not to use `attention_mask` to to avoid performing attention on padding token indices.
             prefill_chunk_size (int | None): The chunk size used during the prefill phase for
-                processing input sequences. Defaults to 256. Must be a positive integer
-                divisible by 64. Affects prefill performance and memory usage.
+                processing input sequences. Defaults to 256. Must be a positive integer.
+                Affects prefill performance and memory usage.
             image_prefill_chunk_size (int | None): The chunk size used during the prefill phase for
                 processing images. This config is used when `use_image_prefill` is True.
                 Currently, the `prefill_chunk_size` and `image_prefill_chunk_size` should be the same value.

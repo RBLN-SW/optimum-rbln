@@ -29,7 +29,7 @@ class RBLNGptOssForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
     config = RBLNGptOssForCausalLMConfig(
         batch_size=1,
         num_devices=8,
-        kvcache_partition_len=8192,
+        kvcache_block_size=8192,
     )
 
     # Use the configuration with from_pretrained

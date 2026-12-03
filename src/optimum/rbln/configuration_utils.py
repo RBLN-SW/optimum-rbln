@@ -497,6 +497,7 @@ class RBLNModelConfig(RBLNSerializableConfigProtocol):
             max_seq_len=131072,
             batch_size=4,
             attn_impl="flash_attn",
+            kvcache_block_size=16384,
         )
         ```
 

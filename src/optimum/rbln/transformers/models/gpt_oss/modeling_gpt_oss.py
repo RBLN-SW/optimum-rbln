@@ -63,7 +63,7 @@ class RBLNGptOssForCausalLM(RBLNDecoderOnlyModelForCausalLM):
             export=True,
             rbln_batch_size=1,
             rbln_num_devices=8,
-            rbln_kvcache_partition_len=8192,
+            rbln_kvcache_block_size=8192,
         )
 
 
@@ -71,7 +71,7 @@ class RBLNGptOssForCausalLM(RBLNDecoderOnlyModelForCausalLM):
         rbln_config = {
             "batch_size": 1,
             "num_devices": 8,
-            "kvcache_partition_len": 8192,
+            "kvcache_block_size": 8192,
         }
         model = RBLNGptOssForCausalLM.from_pretrained(
             "openai/gpt-oss-20b",
@@ -86,7 +86,7 @@ class RBLNGptOssForCausalLM(RBLNDecoderOnlyModelForCausalLM):
         config = RBLNGptOssForCausalLMConfig(
             batch_size=1,
             num_devices=8,
-            kvcache_partition_len=8192,
+            kvcache_block_size=8192,
         )
         model = RBLNGptOssForCausalLM.from_pretrained(
             "openai/gpt-oss-20b",
