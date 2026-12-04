@@ -125,6 +125,7 @@ class WhisperDecoderWrapper(torch.nn.Module):
             (decoder_input_ids, cache_position, block_tables, cross_kv_cache, *self_kv_cache) = args
 
         # prepare past_key_values
+        cross_kv_cache = cross_kv_cache.to(decoder_input_ids.device)
         cross_past_key_values = ()
         for i in range(0, self.num_layers * 2, 2):
             cross_past_key_values = (*cross_past_key_values, (cross_kv_cache[i], cross_kv_cache[i + 1]))

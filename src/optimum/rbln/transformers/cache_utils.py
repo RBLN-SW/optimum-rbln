@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from .models.decoderonly.configuration_decoderonly import RBLNDecoderOnlyModelForCausalLMConfig
 
 
+def is_seq2seq_cache_input(name: str) -> bool:
+    return "key_value_states" in name
+
+
 @dataclass
 class CacheMeta(RBLNSerializableConfigProtocol):
     """

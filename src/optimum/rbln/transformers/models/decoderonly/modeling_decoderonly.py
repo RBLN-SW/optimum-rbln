@@ -27,13 +27,11 @@ from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
-from ....utils.runtime_utils import npu_is_cr13_or_later
+from ....utils.runtime_utils import BoundInputRuntime, npu_is_cr13_or_later, runtime_cache_device
 from ...cache_utils import FullAttentionKVCacheMeta, SlidingWindowAttentionKVCacheMeta
 from ...device_kv_cache import (
-    DecoderCacheRuntime,
     DeviceKVCache,
     cache_shape_override,
-    runtime_cache_device,
 )
 from ...modeling_attention_utils import (
     RBLNDecoderOnlyFlashAttentionMixin,
@@ -90,7 +88,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
             ):
                 blocks = self.estimate_num_kvcache_blocks(kwargs["rbln_compiled_models"], rbln_config, device=device)
             self._kv_cache = DeviceKVCache(rbln_config, device, blocks or rbln_config.num_full_blocks)
-            models = [DecoderCacheRuntime(runtime, self._kv_cache) for runtime in models]
+            models = [BoundInputRuntime(runtime, self._kv_cache.tensors) for runtime in models]
         super().__init__(models, config, rbln_config, *args, **kwargs)
 
     def __post_init__(self, **kwargs):

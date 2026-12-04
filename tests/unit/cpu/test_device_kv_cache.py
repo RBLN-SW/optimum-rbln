@@ -6,12 +6,12 @@ import torch
 
 from optimum.rbln.transformers import modeling_attention_utils
 from optimum.rbln.transformers.device_kv_cache import (
-    DecoderCacheRuntime,
     DeviceKVCache,
     allocator_reserved,
     cache_shape_override,
     fit_cache_blocks,
 )
+from optimum.rbln.utils.runtime_utils import BoundInputRuntime
 
 
 MIB = 1 << 20
@@ -45,7 +45,7 @@ def test_shared_symbol_only_on_resizable_cache_inputs():
 def test_prefill_and_decode_share_cache_with_inputs_after_cache():
     cache = DeviceKVCache(config(meta("kv"), meta("conv", False)), torch.device("cpu"), 5)
     runtime = Mock(_index_to_input_name={0: "tokens", 1: "kv", 2: "conv", 3: "mask"})
-    prefill, decode = DecoderCacheRuntime(runtime, cache), DecoderCacheRuntime(runtime, cache)
+    prefill, decode = BoundInputRuntime(runtime, cache.tensors), BoundInputRuntime(runtime, cache.tensors)
     mask = torch.ones(1)
     prefill(mask, mask)
     decode(mask, mask=mask)
@@ -96,3 +96,36 @@ def test_auto_cache_capacity_uses_free_memory_on_each_chiplet(monkeypatch, budge
 def test_fixed_cache_uses_full_block_count():
     cfg = config(meta("kv", False))
     assert fit_cache_blocks({"kv": [(0, 0, MIB)]}, cfg, {(0, 0): 4 * MIB}) == cfg.num_full_blocks
+
+
+@pytest.mark.parametrize("same_shape", [True, False])
+def test_shared_state_uses_one_buffer_across_graphs(monkeypatch, same_shape):
+    from optimum.rbln.utils import runtime_utils
+
+    monkeypatch.setattr(runtime_utils, "runtime_cache_device", lambda _: torch.device("cpu"))
+    encoder = Mock(_index_to_input_name={0: "x", 1: "shared"})
+    decoder = Mock(_index_to_input_name={0: "shared", 1: "y", 2: "self"})
+    cfgs = [
+        SimpleNamespace(input_info=[("x", [1], "float32"), ("shared", [2], "float32")]),
+        SimpleNamespace(
+            input_info=[
+                ("shared", [2 if same_shape else 3], "float32"),
+                ("y", [1], "float32"),
+                ("self", [1], "float16"),
+            ]
+        ),
+    ]
+
+    def bind():
+        return runtime_utils.bind_device_state([encoder, decoder], cfgs, {"shared", "self"}.__contains__)
+
+    if not same_shape:
+        with pytest.raises(ValueError, match="shared"):
+            bind()
+        return
+    enc, dec = bind()
+    x = torch.ones(1)
+    enc(x)
+    dec(x)
+    assert encoder.run.call_args.kwargs["shared"] is decoder.run.call_args.kwargs["shared"]
+    assert decoder.run.call_args.kwargs["self"].dtype == torch.float16

@@ -20,6 +20,76 @@ import rebel
 import torch
 
 
+def runtime_cache_device(runtimes) -> torch.device:
+    from torch_rbln._internal.rsd_utils import get_physical_device_ids
+
+    groups = {
+        tuple(rt._runtime_handle.get_context().get_first_user_device_ids(rt._compiled_model.get_num_devices()))
+        for rt in runtimes
+    }
+    if len(groups) != 1:
+        raise ValueError(f"All runtimes sharing device state must use the same device group, got {groups}.")
+    devices = list(groups.pop())
+    for index in range(torch.rbln.device_count()):
+        if get_physical_device_ids(index) == devices:
+            return torch.device("rbln", index)
+    raise ValueError(
+        f"No torch-rbln logical device maps to {devices}. Configure RBLN_DEVICE_MAP before importing torch."
+    )
+
+
+class BoundInputRuntime:
+    """Pass the model's persistent device buffers to each invocation."""
+
+    def __init__(self, runtime, tensors: dict[str, torch.Tensor]):
+        self.runtime = runtime
+        self.tensors = tensors
+        names = [runtime._index_to_input_name[i] for i in sorted(runtime._index_to_input_name)]
+        self._index_to_input_name = dict(enumerate(name for name in names if name not in tensors))
+
+    def __getattr__(self, name):
+        return getattr(self.runtime, name)
+
+    def run(self, *args, **kwargs):
+        if len(args) > len(self._index_to_input_name):
+            raise TypeError("Too many positional inputs for the runtime.")
+        inputs = {self._index_to_input_name[i]: arg for i, arg in enumerate(args)}
+        return self.runtime.run(**inputs, **kwargs, **self.tensors)
+
+    __call__ = run
+
+
+def device_examples(cfg, is_state):
+    tensors = {
+        name: torch.empty(shape, dtype=getattr(torch, dtype), device="rbln")
+        for name, shape, dtype in cfg.input_info
+        if is_state(name)
+    }
+    return cfg.get_dummy_inputs(static_tensors=tensors)
+
+
+def bind_device_state(runtimes, configs, is_state):
+    buffers = {}
+    bound = []
+    for rt, cfg in zip(runtimes, configs, strict=True):
+        names = set(rt._index_to_input_name.values())
+        tensors = {}
+        fields = [(name, shape, dtype) for name, shape, dtype in cfg.input_info if name in names and is_state(name)]
+        if not fields:
+            bound.append(rt)
+            continue
+        device = runtime_cache_device([rt])
+        for name, shape, dtype in fields:
+            if name not in buffers:
+                buffers[name] = torch.zeros(shape, dtype=getattr(torch, dtype), device=device)
+            tensor = buffers[name]
+            if tensor.device != device or tuple(shape) != tensor.shape or tensor.dtype != getattr(torch, dtype):
+                raise ValueError(f"Incompatible device, shape or dtype for shared state {name}.")
+            tensors[name] = tensor
+        bound.append(BoundInputRuntime(rt, tensors))
+    return bound
+
+
 def _resolve_npu(npu: str | None = None) -> str:
     if npu is None:
         if not rebel.npu_is_available(0):

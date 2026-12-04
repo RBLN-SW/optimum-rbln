@@ -46,24 +46,6 @@ def cache_shape_override(config: RBLNDecoderOnlyModelConfig, compile_config: RBL
     return (symbols, shapes) if symbols else None
 
 
-def runtime_cache_device(runtimes) -> torch.device:
-    from torch_rbln._internal.rsd_utils import get_physical_device_ids
-
-    groups = {
-        tuple(rt._runtime_handle.get_context().get_first_user_device_ids(rt._compiled_model.get_num_devices()))
-        for rt in runtimes
-    }
-    if len(groups) != 1:
-        raise ValueError(f"All runtimes sharing a KV cache must use the same device group, got {groups}.")
-    devices = list(groups.pop())
-    for index in range(torch.rbln.device_count()):
-        if get_physical_device_ids(index) == devices:
-            return torch.device("rbln", index)
-    raise ValueError(
-        f"No torch-rbln logical device maps to {devices}. Configure RBLN_DEVICE_MAP before importing torch."
-    )
-
-
 class DeviceKVCache:
     def __init__(self, config: RBLNDecoderOnlyModelConfig, device: torch.device, num_blocks: int):
         lower = (
@@ -80,27 +62,6 @@ class DeviceKVCache:
             )
             for meta in config.cache_metas
         }
-
-
-class DecoderCacheRuntime:
-    """Supply the shared cache inputs when a decoder wrapper invokes its runtime."""
-
-    def __init__(self, runtime, cache: DeviceKVCache):
-        self.runtime = runtime
-        self.cache = cache
-        names = [runtime._index_to_input_name[i] for i in sorted(runtime._index_to_input_name)]
-        self._index_to_input_name = dict(enumerate(name for name in names if name not in cache.tensors))
-
-    def __getattr__(self, name):
-        return getattr(self.runtime, name)
-
-    def run(self, *args, **kwargs):
-        if len(args) > len(self._index_to_input_name):
-            raise TypeError("Too many positional inputs for the decoder runtime.")
-        inputs = {self._index_to_input_name[i]: arg for i, arg in enumerate(args)}
-        return self.runtime.run(**inputs, **kwargs, **self.cache.tensors)
-
-    __call__ = run
 
 
 def _extent(expr, blocks):

@@ -19,7 +19,6 @@ from typing import Any, Optional
 
 import rebel
 import torch
-from rebel.compile_context import CompileContext
 from transformers import AutoModelForSeq2SeqLM, PretrainedConfig, PreTrainedModel
 from transformers.generation.configuration_utils import GenerationConfig
 from transformers.generation.utils import GenerationMixin
@@ -29,7 +28,8 @@ from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
-from ....utils.runtime_utils import RBLNPytorchRuntime
+from ....utils.runtime_utils import RBLNPytorchRuntime, bind_device_state, device_examples
+from ...cache_utils import is_seq2seq_cache_input
 from .configuration_seq2seq import RBLNModelForSeq2SeqLMConfig
 
 
@@ -145,23 +145,8 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
         enc_compile_config = rbln_config.compile_cfgs[0]
         dec_compile_config = rbln_config.compile_cfgs[1]
 
-        context = CompileContext(use_weight_sharing=False)
-
-        enc_example_inputs = enc_compile_config.get_dummy_inputs(fill=0)
-
-        # Mark encoder's static tensors (cross kv states)
-        static_tensors = {}
-        for (name, _, _), tensor in zip(enc_compile_config.input_info, enc_example_inputs, strict=False):
-            if "key_value_states" in name:
-                static_tensors[name] = tensor
-                context.mark_static_address(tensor, name)
-
-        dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
-
-        # Mark decoder's static tensors (self kv states)
-        for (name, _, _), tensor in zip(dec_compile_config.input_info, dec_example_inputs, strict=False):
-            if "key_value_states" in name:
-                context.mark_static_address(tensor, name)
+        enc_example_inputs = device_examples(enc_compile_config, is_seq2seq_cache_input)
+        dec_example_inputs = device_examples(dec_compile_config, is_seq2seq_cache_input)
 
         compiled_encoder = cls.compile(
             wrapped_model.encoder,
@@ -169,7 +154,6 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device,
             example_inputs=enc_example_inputs,
-            compile_context=context,
         )
 
         compiled_decoder = cls.compile(
@@ -178,7 +162,6 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device,
             example_inputs=dec_example_inputs,
-            compile_context=context,
         )
 
         return {"encoder": compiled_encoder, "decoder": compiled_decoder}
@@ -325,7 +308,7 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
         if any(model_name not in rbln_config.device_map for model_name in ["encoder", "decoder"]):
             cls._raise_missing_compiled_file_error(["encoder", "decoder"])
 
-        return [
+        runtimes = [
             rebel.Runtime(
                 compiled_models[0],
                 tensor_type="pt",
@@ -341,6 +324,7 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
                 timeout=rbln_config.timeout,
             ),
         ]
+        return bind_device_state(runtimes, rbln_config.compile_cfgs, is_seq2seq_cache_input)
 
     def get_encoder(self):
         return self.encoder

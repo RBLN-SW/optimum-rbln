@@ -25,11 +25,11 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import (
 )
 from diffusers.models.autoencoders.vae import DecoderOutput, DiagonalGaussianDistribution
 from diffusers.models.modeling_outputs import AutoencoderKLOutput
-from rebel.compile_context import CompileContext
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....utils.logging import get_logger
+from ....utils.runtime_utils import bind_device_state, device_examples
 from ...configurations import RBLNAutoencoderKLWanConfig
 from ..nested_region import DiffusersModuleWrapper, wrap_diffusers_modules
 from .vae import RBLNRuntimeWanVAEDecoder, RBLNRuntimeWanVAEEncoder
@@ -169,7 +169,7 @@ class _VAEWanEncoder0(torch.nn.Module):
         axis = torch.tensor(_CACHE_FRAME_AXIS, dtype=torch.int16)
         dummy_outs = []
         for cache, feat, cache_dim in zip(
-            list(args)[1:], self._enc_feat_map[1 : len(self.cache_dims)], self.cache_dims[1:], strict=False
+            args, self._enc_feat_map[1 : len(self.cache_dims)], self.cache_dims[1:], strict=False
         ):
             cache_item = torch.nn.functional.pad(feat, (0, 0, 0, 0, 1, 0)) if cache_dim[2] == 2 else feat  # pad D 1->2
             dummy_outs.append(
@@ -205,7 +205,7 @@ class _VAEWanEncoderN(torch.nn.Module):
         feat_cache_reshaped = [caches[0]]
         for i, cache in enumerate(list(caches)[1:], start=1):
             h_, w_ = self.cache_dims[i][3], self.cache_dims[i][4]
-            feat_cache_reshaped.append(_from_cache(cache, h_, w_))
+            feat_cache_reshaped.append(_from_cache(cache, h_, w_).to(x.device))
 
         out = self.encoder(x, feat_cache=feat_cache_reshaped, feat_idx=self._enc_conv_idx)
         out = self.quant_conv(out)
@@ -281,7 +281,7 @@ class _VAEWanDecoderN(torch.nn.Module):
         feat_cache_reshaped = [caches[0]]
         for i, cache in enumerate(list(caches)[1:], start=1):
             h_, w_ = self.cache_dims[i][3], self.cache_dims[i][4]
-            feat_cache_reshaped.append(_from_cache(cache, h_, w_))
+            feat_cache_reshaped.append(_from_cache(cache, h_, w_).to(x.device))
 
         out = self.decoder(x, feat_cache=feat_cache_reshaped, feat_idx=self._conv_idx)
 
@@ -410,61 +410,23 @@ class RBLNAutoencoderKLWan(RBLNModel):
 
     @classmethod
     def get_compiled_model(cls, model, rbln_config: RBLNAutoencoderKLWanConfig) -> dict[str, rebel.RBLNCompiledModel]:
-        compiled_models = {}
-        trace_kwargs = {"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}
-        # E0 and EN wrap the SAME vae.encoder -> share its weights on device (use_weight_sharing).
-        context = CompileContext(use_weight_sharing=True)
+        graphs = cls._wrap_model_if_needed(model, rbln_config)
         if rbln_config.uses_encoder:
-            encoder_models, decoder_models = cls._wrap_model_if_needed(model, rbln_config)
-            context, enc0_example_inputs, encn_example_inputs = cls.get_enc_compile_cfg(context, rbln_config)
-            enc_compiled_model_0 = cls.compile(
-                encoder_models[0],
-                rbln_compile_config=rbln_config.compile_cfgs[0],
+            encoder_graphs, decoder_graphs = graphs
+            graphs = (*encoder_graphs, *decoder_graphs)
+        trace_kwargs = {"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}
+        compiled_models = {}
+        for cfg, graph in zip(rbln_config.compile_cfgs, graphs, strict=True):
+            name = cfg.compiled_model_name
+            compiled_models[name] = cls.compile(
+                graph,
+                rbln_compile_config=cfg,
                 create_runtimes=rbln_config.create_runtimes,
-                device=cls._device_for(rbln_config, "encoder_0"),
-                example_inputs=enc0_example_inputs,
-                compile_context=context,
+                device=cls._device_for(rbln_config, name),
+                example_inputs=device_examples(cfg, cls._is_cache_input),
+                use_weight_sharing=True,
                 **trace_kwargs,
             )
-            compiled_models["encoder_0"] = enc_compiled_model_0
-            enc_compiled_model_n = cls.compile(
-                encoder_models[1],
-                rbln_compile_config=rbln_config.compile_cfgs[1],
-                create_runtimes=rbln_config.create_runtimes,
-                device=cls._device_for(rbln_config, "encoder_n"),
-                example_inputs=encn_example_inputs,
-                compile_context=context,
-                **trace_kwargs,
-            )
-            compiled_models["encoder_n"] = enc_compiled_model_n
-            dec_models = decoder_models
-        else:
-            dec_models = cls._wrap_model_if_needed(model, rbln_config)
-
-        # D0 and DN wrap the SAME vae.decoder -> share its weights on device (use_weight_sharing).
-        context = CompileContext(use_weight_sharing=True)  # Separate from the encoder's static-cache context
-        context, dec0_example_inputs, decn_example_inputs = cls.get_dec_compile_cfg(context, rbln_config)
-        dec_compiled_model_0 = cls.compile(
-            dec_models[0],
-            rbln_compile_config=rbln_config.compile_cfgs[-2],
-            create_runtimes=rbln_config.create_runtimes,
-            device=cls._device_for(rbln_config, "decoder_0"),
-            example_inputs=dec0_example_inputs,
-            compile_context=context,
-            **trace_kwargs,
-        )
-        compiled_models["decoder_0"] = dec_compiled_model_0
-
-        dec_compiled_model_n = cls.compile(
-            dec_models[1],
-            rbln_compile_config=rbln_config.compile_cfgs[-1],
-            create_runtimes=rbln_config.create_runtimes,
-            device=cls._device_for(rbln_config, "decoder_n"),
-            example_inputs=decn_example_inputs,
-            compile_context=context,
-            **trace_kwargs,
-        )
-        compiled_models["decoder_n"] = dec_compiled_model_n
         return compiled_models
 
     @classmethod
@@ -484,41 +446,9 @@ class RBLNAutoencoderKLWan(RBLNModel):
 
         return rbln_config
 
-    @classmethod
-    def get_enc_compile_cfg(cls, context, rbln_config):
-        encoder_0_compile_config = rbln_config.compile_cfgs[0]
-        encoder_n_compile_config = rbln_config.compile_cfgs[1]
-
-        enc0_example_inputs = encoder_0_compile_config.get_dummy_inputs(fill=0)
-        static_tensors = {}
-        for (name, _, _), tensor in zip(encoder_0_compile_config.input_info, enc0_example_inputs, strict=False):
-            if ("feat_cache" in name) and ("feat_cache_0" not in name):
-                static_tensors[name] = tensor
-                context.mark_static_address(tensor)
-
-        encn_example_inputs = encoder_n_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
-        for (name, _, _), tensor in zip(encoder_n_compile_config.input_info, encn_example_inputs, strict=False):
-            if ("feat_cache" in name) and ("feat_cache_0" not in name):
-                context.mark_static_address(tensor)
-        return context, enc0_example_inputs, encn_example_inputs
-
-    @classmethod
-    def get_dec_compile_cfg(cls, context, rbln_config):
-        decoder_0_compile_config = rbln_config.compile_cfgs[-2]
-        decoder_n_compile_config = rbln_config.compile_cfgs[-1]
-
-        dec0_example_inputs = decoder_0_compile_config.get_dummy_inputs(fill=0)
-        static_tensors = {}
-        for (name, _, _), tensor in zip(decoder_0_compile_config.input_info, dec0_example_inputs, strict=False):
-            if "feat_cache" in name:
-                static_tensors[name] = tensor
-                context.mark_static_address(tensor)
-
-        decn_example_inputs = decoder_n_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
-        for (name, _, _), tensor in zip(decoder_n_compile_config.input_info, decn_example_inputs, strict=False):
-            if ("feat_cache" in name) and ("feat_cache_0" not in name):
-                context.mark_static_address(tensor)
-        return context, dec0_example_inputs, decn_example_inputs
+    @staticmethod
+    def _is_cache_input(name):
+        return name.startswith("feat_cache_") and name != "feat_cache_0"
 
     @classmethod
     def _update_rbln_config(
@@ -568,7 +498,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
             ]
             for i, shape in enumerate(get_cache_size("enc", rbln_config.height, rbln_config.width)):
                 if i == 0:
-                    vae_enc_0_input_info.append((f"feat_cache_{i}", list(shape), rbln_config.dtype))
                     vae_enc_n_input_info.append((f"feat_cache_{i}", list(shape), rbln_config.dtype))
                 else:
                     cache_input_shape = _cache_input_shape(shape)
@@ -622,7 +551,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
             expected_models = ["decoder_0", "decoder_n"]
 
         device_vals = [cls._device_for(rbln_config, model_name) for model_name in expected_models]
-        return [
+        runtimes = [
             rebel.Runtime(
                 compiled_model,
                 tensor_type="pt",
@@ -632,6 +561,10 @@ class RBLNAutoencoderKLWan(RBLNModel):
             )
             for compiled_model, device_val in zip(compiled_models, device_vals, strict=False)
         ]
+        cfgs = rbln_config.compile_cfgs
+        encoders = bind_device_state(runtimes[:-2], cfgs[:-2], cls._is_cache_input)
+        decoders = bind_device_state(runtimes[-2:], cfgs[-2:], cls._is_cache_input)
+        return encoders + decoders
 
     def encode(
         self, x: torch.Tensor, return_dict: bool = True

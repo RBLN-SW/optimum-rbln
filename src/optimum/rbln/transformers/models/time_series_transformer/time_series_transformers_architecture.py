@@ -120,6 +120,7 @@ class TimeSeriesTransformersDecoderWrapper(torch.nn.Module):
         *self_kv_cache: torch.Tensor,  # 1, 2, batch_size * num_parallel_samples * num_heads, 1, prediction_length, d_kv
     ) -> tuple[torch.FloatTensor] | Seq2SeqLMOutput:
         # prepare past_key_values
+        cross_kv_cache = cross_kv_cache.to(inputs_embeds.device)
         cross_past_key_values = ()
         for i in range(0, self.num_layers * 2, 2):
             cross_past_key_values = (*cross_past_key_values, (cross_kv_cache[i], cross_kv_cache[i + 1]))

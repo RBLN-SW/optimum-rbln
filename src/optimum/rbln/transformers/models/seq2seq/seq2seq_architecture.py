@@ -202,7 +202,7 @@ class Seq2SeqDecoderWrapper(nn.Module):
 
         cross_past_key_values = ()
         self_kv_cache = kv_cache[self.num_layers * 2 :]
-        cross_kv_cache = kv_cache[: self.num_layers * 2]
+        cross_kv_cache = tuple(t.to(input_ids.device) for t in kv_cache[: self.num_layers * 2])
         for i in range(0, self.num_layers * 2, 2):
             cross_past_key_values = (*cross_past_key_values, (cross_kv_cache[i], cross_kv_cache[i + 1]))
 
