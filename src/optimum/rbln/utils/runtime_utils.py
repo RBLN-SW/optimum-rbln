@@ -59,12 +59,12 @@ class BoundInputRuntime:
     __call__ = run
 
 
-def device_examples(cfg, is_state):
-    tensors = {
-        name: torch.empty(shape, dtype=getattr(torch, dtype), device="rbln")
-        for name, shape, dtype in cfg.input_info
-        if is_state(name)
-    }
+def device_examples(cfg, is_state, tensors=None):
+    if tensors is None:
+        tensors = {}
+    for name, shape, dtype in cfg.input_info:
+        if is_state(name) and name not in tensors:
+            tensors[name] = torch.empty(shape, dtype=getattr(torch, dtype), device="rbln")
     return cfg.get_dummy_inputs(static_tensors=tensors)
 
 

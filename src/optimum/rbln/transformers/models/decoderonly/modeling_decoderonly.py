@@ -246,6 +246,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
     def _compile_model(
         cls,
         wrapped_model,
+        model,
         compile_config,
         example_inputs,
         rbln_config: RBLNDecoderOnlyModelForCausalLMConfig,
@@ -268,7 +269,8 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device,
                 example_inputs=example_inputs,
-                use_weight_sharing=True,
+                _weight_pool_owner=model,
+                _weight_pool_role="share" if phase == "prefill" else "reuse",
                 **trace_options,
             )
             return compiled_model
@@ -297,6 +299,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
         compiled_models: dict[str, rebel.RBLNCompiledModel] = {}
         compiled_models["prefill"] = cls._compile_model(
             wrapped_model,
+            model,
             prefill_compile_config,
             prefill_example_inputs,
             rbln_config,
@@ -311,6 +314,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
             )
             compiled_image_prefill = cls._compile_model(
                 wrapped_model,
+                model,
                 image_prefill_compile_config,
                 image_prefill_example_inputs,
                 rbln_config,
@@ -329,6 +333,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
                 dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_decoder = cls._compile_model(
                     wrapped_model,
+                    model,
                     dec_compile_config,
                     dec_example_inputs,
                     rbln_config,

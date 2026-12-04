@@ -424,7 +424,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
                 create_runtimes=rbln_config.create_runtimes,
                 device=cls._device_for(rbln_config, name),
                 example_inputs=device_examples(cfg, cls._is_cache_input),
-                use_weight_sharing=True,
+                _weight_pool_role="share" if name.endswith("_0") else "reuse",
                 **trace_kwargs,
             )
         return compiled_models

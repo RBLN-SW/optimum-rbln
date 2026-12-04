@@ -145,8 +145,9 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
         enc_compile_config = rbln_config.compile_cfgs[0]
         dec_compile_config = rbln_config.compile_cfgs[1]
 
-        enc_example_inputs = device_examples(enc_compile_config, is_seq2seq_cache_input)
-        dec_example_inputs = device_examples(dec_compile_config, is_seq2seq_cache_input)
+        cache_tensors = {}
+        enc_example_inputs = device_examples(enc_compile_config, is_seq2seq_cache_input, cache_tensors)
+        dec_example_inputs = device_examples(dec_compile_config, is_seq2seq_cache_input, cache_tensors)
 
         compiled_encoder = cls.compile(
             wrapped_model.encoder,

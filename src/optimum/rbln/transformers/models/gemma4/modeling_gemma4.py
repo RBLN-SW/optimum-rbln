@@ -363,6 +363,7 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
         compiled_models = {}
         compiled_models["prefill"] = cls._compile_model(
             wrapped_model,
+            model,
             prefill_compile_config,
             prefill_example_inputs,
             rbln_config,
@@ -380,6 +381,7 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
                 ip_example_inputs = ip_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_models[f"image_prefill_{chunk_size}"] = cls._compile_model(
                     wrapped_model,
+                    model,
                     ip_compile_config,
                     ip_example_inputs,
                     rbln_config,
@@ -397,6 +399,7 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
                 dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_models[f"decoder_batch_{batch_size}"] = cls._compile_model(
                     wrapped_model,
+                    model,
                     dec_compile_config,
                     dec_example_inputs,
                     rbln_config,
