@@ -15,13 +15,14 @@
 import glob
 import os
 from collections.abc import Iterable
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
 )
 
 import torch
-from huggingface_hub import hf_hub_download, list_repo_files
+from huggingface_hub import snapshot_download
 from safetensors.torch import load_file
 from torch.nn import Linear, Parameter
 from transformers import AutoConfig
@@ -259,40 +260,34 @@ def load_weight_files(
 ) -> list[str]:
     """
     Discover and download safetensors files for the given model id.
+
+    A Hub id resolves through `snapshot_download`, which reads the local cache when
+    the Hub is not reachable (`HF_HUB_OFFLINE=1` or `local_files_only=True`); listing
+    the repository first would need the Hub even when every file is cached.
     """
     exception_keywords = exception_keywords or []
     if os.path.isdir(model_id):
         safetensor_files = glob.glob(f"{model_id}/*.safetensors")
     else:
         try:
-            # List all files in the repository
-            repo_files = list_repo_files(model_id, revision=revision, token=token)
-            # Filter for safetensors files
-            safetensor_files = []
-
-            for file in repo_files:
-                if file.endswith(".safetensors"):
-                    exculde = False
-                    for except_key in exception_keywords:
-                        if except_key in file:
-                            exculde = True
-                            break
-
-                    if not exculde:
-                        # Download the safetensors file
-                        downloaded_file = hf_hub_download(
-                            repo_id=model_id,
-                            filename=file,
-                            revision=revision,
-                            token=token,
-                            cache_dir=cache_dir,
-                            force_download=force_download,
-                            local_files_only=local_files_only,
-                        )
-                        safetensor_files.append(downloaded_file)
+            snapshot = snapshot_download(
+                repo_id=model_id,
+                revision=revision,
+                token=token,
+                cache_dir=cache_dir,
+                force_download=force_download,
+                local_files_only=local_files_only,
+                allow_patterns=["*.safetensors"],
+                ignore_patterns=[f"*{glob.escape(keyword)}*" for keyword in exception_keywords],
+            )
         except Exception as e:
             logger.error(f"Failed to download safetensors files from Hugging Face Hub: {e}")
             raise e
+        safetensor_files = sorted(
+            str(path)
+            for path in Path(snapshot).rglob("*.safetensors")
+            if not any(keyword in path.relative_to(snapshot).as_posix() for keyword in exception_keywords)
+        )
 
     if not safetensor_files:
         raise FileNotFoundError(f"No safetensors files found for model_id: {model_id}")
