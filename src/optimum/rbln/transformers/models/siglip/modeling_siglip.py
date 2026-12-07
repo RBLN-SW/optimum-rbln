@@ -12,17 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import torch
 from transformers import SiglipVisionConfig, SiglipVisionModel
+from transformers.models.siglip.modeling_siglip import SiglipEncoderLayer
 from transformers.modeling_outputs import BaseModelOutputWithPooling
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
+from ....utils.nested_compile_region import NestedCompileRegionMixin
 from ...modeling_outputs import _validate_output_attentions, _validate_output_hidden_states
 from .configuration_siglip import RBLNSiglipVisionModelConfig
 
@@ -33,6 +36,28 @@ if TYPE_CHECKING:
     from transformers import PreTrainedModel
 
 
+class SiglipEncoderLayerRegion(NestedCompileRegionMixin, SiglipEncoderLayer):
+    """Encoder layer with a nested compile region around its forward call."""
+
+    def __init__(self, layer: SiglipEncoderLayer):
+        # Share the layer's weights and submodules without re-running weight initialization.
+        self.__dict__ = layer.__dict__.copy()
+        self._forward_hooks = layer._forward_hooks.copy()
+        self._forward_pre_hooks = layer._forward_pre_hooks.copy()
+
+
+def _with_region_layers(vision_model: torch.nn.Module) -> torch.nn.Module:
+    # Compile-time copy: the caller's HF model keeps its original layer classes.
+    encoder = copy.copy(vision_model.encoder)
+    encoder._modules = {
+        **vision_model.encoder._modules,
+        "layers": torch.nn.ModuleList(SiglipEncoderLayerRegion(layer) for layer in vision_model.encoder.layers),
+    }
+    wrapped = copy.copy(vision_model)
+    wrapped._modules = {**vision_model._modules, "encoder": encoder}
+    return wrapped
+
+
 class _SiglipVisionModel(torch.nn.Module):
     def __init__(
         self,
@@ -40,9 +65,12 @@ class _SiglipVisionModel(torch.nn.Module):
         interpolate_pos_encoding: bool,
         output_hidden_states: bool,
         output_attentions: bool,
+        nested_compile_region: bool = False,
     ):
         super().__init__()
         self.vision_model = getattr(model, "vision_model", model)
+        if nested_compile_region:
+            self.vision_model = _with_region_layers(self.vision_model)
         self.interpolate_pos_encoding = interpolate_pos_encoding
         self.output_hidden_states = output_hidden_states
         self.output_attentions = output_attentions
@@ -76,8 +104,22 @@ class RBLNSiglipVisionModel(RBLNModel):
             "interpolate_pos_encoding": rbln_config.interpolate_pos_encoding,
             "output_hidden_states": rbln_config.output_hidden_states,
             "output_attentions": rbln_config.output_attentions,
+            "nested_compile_region": rbln_config.nested_compile_region,
         }
         return _SiglipVisionModel(model, **wrapper_cfg).eval()
+
+    @classmethod
+    def get_compiled_model(cls, model: "PreTrainedModel", rbln_config: RBLNSiglipVisionModelConfig):
+        if not rbln_config.nested_compile_region:
+            return super().get_compiled_model(model, rbln_config)
+        # Only a strict export keeps the layer regions; the default trace inlines them.
+        return cls.compile(
+            cls._wrap_model_if_needed(model, rbln_config),
+            rbln_compile_config=rbln_config.compile_cfgs[0],
+            create_runtimes=rbln_config.create_runtimes,
+            device=rbln_config.device,
+            model_trace_method="export_strict",
+        )
 
     @classmethod
     def _update_rbln_config(
@@ -99,6 +141,11 @@ class RBLNSiglipVisionModel(RBLNModel):
             rbln_config.output_attentions = getattr(model_config, "output_attentions", False)
         if rbln_config.output_hidden_states is None:
             rbln_config.output_hidden_states = getattr(model_config, "output_hidden_states", False)
+        if rbln_config.nested_compile_region and rbln_config.output_attentions:
+            raise ValueError(
+                "`nested_compile_region` does not support `output_attentions`: the attention outputs are "
+                "captured inside the layer region. Disable one of them."
+            )
 
         rbln_compile_config = RBLNCompileConfig(
             input_info=[

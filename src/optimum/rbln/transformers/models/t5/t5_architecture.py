@@ -73,10 +73,28 @@ def _encoder_block_forward(
     return (hidden_states, *self_attention_outputs[1:])
 
 
-def patch_encoder_blocks(encoder: nn.Module) -> None:
+@torch.compiler.nested_compile_region
+def _encoder_block_region(self, hidden_states, attention_mask, position_bias):
+    return _encoder_block_forward(self, hidden_states, attention_mask=attention_mask, position_bias=position_bias)[0]
+
+
+def _encoder_block_region_forward(self, hidden_states, attention_mask=None, position_bias=None, *args, **kwargs):
+    # The first block builds the relative position bias that the later blocks share, so its body
+    # differs from theirs and it stays outside the region. A region input cannot be None either.
+    if position_bias is None or attention_mask is None:
+        return _encoder_block_forward(self, hidden_states, attention_mask, position_bias, *args, **kwargs)
+    hidden_states = self._encoder_block_region(hidden_states, attention_mask, position_bias)
+    return hidden_states, position_bias, None
+
+
+def patch_encoder_blocks(encoder: nn.Module, nested_compile_region: bool = False) -> None:
     """Swap in an export-safe forward on every block of a T5 encoder stack."""
     for block in encoder.block:
-        block.forward = MethodType(_encoder_block_forward, block)
+        if nested_compile_region:
+            block._encoder_block_region = MethodType(_encoder_block_region, block)
+            block.forward = MethodType(_encoder_block_region_forward, block)
+        else:
+            block.forward = MethodType(_encoder_block_forward, block)
 
 
 class T5Wrapper:

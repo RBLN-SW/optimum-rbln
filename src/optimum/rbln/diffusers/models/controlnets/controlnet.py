@@ -123,7 +123,7 @@ class RBLNControlNetModel(RBLNModel):
     @classmethod
     def _wrap_model_if_needed(cls, model: torch.nn.Module, rbln_config: RBLNModelConfig) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         use_encoder_hidden_states = False
         for down_block in model.down_blocks:
             if use_encoder_hidden_states := getattr(down_block, "has_cross_attention", False):

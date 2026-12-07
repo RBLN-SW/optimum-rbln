@@ -24,6 +24,8 @@ class RBLNSiglipVisionModelConfig(RBLNModelConfig):
     RBLN-optimized SigLIP vision models for image encoding in multimodal tasks.
     """
 
+    subclass_non_save_attributes = ["nested_compile_region"]
+
     def __init__(
         self,
         batch_size: int | None = None,
@@ -31,6 +33,7 @@ class RBLNSiglipVisionModelConfig(RBLNModelConfig):
         interpolate_pos_encoding: bool | None = None,
         output_hidden_states: bool | None = None,
         output_attentions: bool | None = None,
+        nested_compile_region: bool = False,
         **kwargs,
     ):
         """
@@ -41,6 +44,8 @@ class RBLNSiglipVisionModelConfig(RBLNModelConfig):
             interpolate_pos_encoding (bool | None): Whether to interpolate the position encoding.
             output_hidden_states: (bool | None): Whether to return hidden states.
             output_attentions: (bool | None): Whether to return attentions.
+            nested_compile_region (bool): Preserve encoder layer boundaries as nested compile regions.
+                Set it on the vision submodule config. Not supported with `output_attentions`.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 
         Raises:
@@ -55,6 +60,7 @@ class RBLNSiglipVisionModelConfig(RBLNModelConfig):
         self.interpolate_pos_encoding = interpolate_pos_encoding or False
         self.output_hidden_states = output_hidden_states
         self.output_attentions = output_attentions
+        self.nested_compile_region = nested_compile_region
 
     @property
     def image_width(self):

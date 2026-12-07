@@ -54,7 +54,8 @@ class RBLNUNet2DConditionModelConfig(RBLNModelConfig):
             text_model_hidden_size (int | None): Hidden size of the text encoder model.
             image_model_hidden_size (int | None): Hidden size of the image encoder model.
             nested_compile_region (bool): Preserve repeated blocks as nested compile regions using strict export.
-                Defaults to False. This compile-time option is not saved in `rbln_config.json`
+                Only blocks in a stack of at least 10 consecutive same-class blocks are marked; shorter
+                repeats stay unmarked. Defaults to False. This compile-time option is not saved in `rbln_config.json`
                 and does not guarantee that the compiler forms a loop.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 

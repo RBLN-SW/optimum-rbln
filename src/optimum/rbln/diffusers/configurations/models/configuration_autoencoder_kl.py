@@ -50,7 +50,8 @@ class RBLNAutoencoderKLConfig(RBLNModelConfig):
             in_channels (int | None): Number of input channels for the model.
             latent_channels (int | None): Number of channels in the latent space.
             nested_compile_region (bool): Preserve repeated blocks as nested compile regions using strict export.
-                Defaults to False. This compile-time option is not saved in `rbln_config.json`
+                Only blocks in a stack of at least 10 consecutive same-class blocks are marked; shorter
+                repeats stay unmarked. Defaults to False. This compile-time option is not saved in `rbln_config.json`
                 and does not guarantee that the compiler forms a loop.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 

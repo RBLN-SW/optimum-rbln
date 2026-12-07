@@ -4,6 +4,7 @@ from transformers import PreTrainedModel
 
 from ..decoderonly.decoderonly_architecture import (
     DecoderOnlyWrapper,
+    NestedCompileRegionMixin,
     rotate_half,
 )
 from .configuration_qwen2_vl import RBLNQwen2VisionTransformerPretrainedModelConfig
@@ -31,10 +32,8 @@ class Qwen2VisionTransformerWrapper(nn.Module):
         blocks: torch.nn.ModuleList,
         rbln_config: RBLNQwen2VisionTransformerPretrainedModelConfig,
     ):
-        wrapped_blocks = []
-        for _, block in enumerate(blocks):
-            wrapped_blocks.append(Qwen2VLVisionBlock(block, rbln_config))
-        return nn.ModuleList(wrapped_blocks)
+        block_cls = Qwen2VLVisionBlockRegion if rbln_config.nested_compile_region else Qwen2VLVisionBlock
+        return nn.ModuleList(block_cls(block, rbln_config) for block in blocks)
 
     def forward(
         self,
@@ -74,6 +73,10 @@ class Qwen2VLVisionBlock(torch.nn.Module):
         )
         hidden_states = hidden_states + self.mlp(self.norm2(hidden_states))
         return hidden_states
+
+
+class Qwen2VLVisionBlockRegion(NestedCompileRegionMixin, Qwen2VLVisionBlock):
+    """Vision block with a nested compile region around its forward call."""
 
 
 class VisionAttention(nn.Module):

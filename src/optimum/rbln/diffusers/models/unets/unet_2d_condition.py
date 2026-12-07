@@ -181,7 +181,7 @@ class RBLNUNet2DConditionModel(RBLNModel):
         cls, model: torch.nn.Module, rbln_config: RBLNUNet2DConditionModelConfig
     ) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         if model.config.addition_embed_type == "text_time":
             return _UNet_SDXL(model).eval()
         elif model.config.addition_embed_type == "image":

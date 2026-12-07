@@ -45,7 +45,12 @@ class RBLNQwen2VLForConditionalGenerationConfig(RBLNDecoderOnlyModelForCausalLMC
                 "RBLNQwen2VLForConditionalGenerationConfig does not allow `use_inputs_embeds` to be set to False, "
                 "as RBLNQwen2VLForConditionalGeneration accepts only `inputs_embeds` as input."
             )
-        self.visual = self.initialize_submodule_config(submodule_config=visual, batch_size=1, force_kwargs=True)
+        self.visual = self.initialize_submodule_config(
+            submodule_config=visual,
+            batch_size=1,
+            nested_compile_region=self.nested_compile_region,
+            force_kwargs=True,
+        )
 
 
 class RBLNQwen2VLModelConfig(RBLNDecoderOnlyModelConfig):
@@ -57,12 +62,23 @@ class RBLNQwen2VLModelConfig(RBLNDecoderOnlyModelConfig):
 
     def __init__(self, visual: RBLNModelConfig | None = None, **kwargs: dict[str, Any]):
         super().__init__(**kwargs)
-        self.visual = self.initialize_submodule_config(submodule_config=visual, batch_size=1, force_kwargs=True)
+        self.visual = self.initialize_submodule_config(
+            submodule_config=visual,
+            batch_size=1,
+            nested_compile_region=self.nested_compile_region,
+            force_kwargs=True,
+        )
 
 
 class RBLNQwen2VisionTransformerPretrainedModelConfig(RBLNModelConfig):
+    subclass_non_save_attributes = ["nested_compile_region"]
+
     def __init__(
-        self, max_seq_len: int | list[int] | None = None, batch_size: int | None = None, **kwargs: dict[str, Any]
+        self,
+        max_seq_len: int | list[int] | None = None,
+        batch_size: int | None = None,
+        nested_compile_region: bool = False,
+        **kwargs: dict[str, Any],
     ):
         """
         Args:
@@ -75,6 +91,8 @@ class RBLNQwen2VisionTransformerPretrainedModelConfig(RBLNModelConfig):
                 optimize computation. If not provided, a `ValueError` is raised.
             batch_size (int | None): the vision encoder runs one image at a time (the parent config forces
                 this by default), so only `batch_size=1` is supported. Defaults to 1.
+            nested_compile_region (bool): Preserve vision block boundaries as nested compile regions.
+                The parent config sets it to its own value.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 
         Raises:
@@ -106,6 +124,7 @@ class RBLNQwen2VisionTransformerPretrainedModelConfig(RBLNModelConfig):
             raise ValueError("'max_seq_len' must be specified.")
 
         self.max_seq_len = max_seq_len
+        self.nested_compile_region = nested_compile_region
 
 
 __all__ = [

@@ -388,7 +388,9 @@ class RBLNAutoencoderKLWan(RBLNModel):
     def _wrap_model_if_needed(cls, model: torch.nn.Module, rbln_config: RBLNAutoencoderKLWanConfig) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
             model = wrap_diffusers_modules(
-                model, {WanResidualBlock: WanResidualBlockRegion, WanResample: WanResampleStrictExport}
+                model,
+                {WanResample: WanResampleStrictExport},
+                stack_classes={WanResidualBlock: WanResidualBlockRegion},
             )
         h, w = rbln_config.height, rbln_config.width
         decoder_model_0 = _VAEWanDecoder0(model, height=h, width=w)

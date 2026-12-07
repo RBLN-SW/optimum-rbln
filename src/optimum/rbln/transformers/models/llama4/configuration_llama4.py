@@ -43,12 +43,16 @@ class RBLNLlama4VisionModelConfig(RBLNModelConfig):
     RBLN-optimized Llama 4 vision encoders.
     """
 
-    def __init__(self, batch_size: int | None = None, **kwargs: Any):
+    subclass_non_save_attributes = ["nested_compile_region"]
+
+    def __init__(self, batch_size: int | None = None, nested_compile_region: bool = False, **kwargs: Any):
         """
         Args:
             batch_size (int | None): The number of image tiles encoded in one call. Larger inputs are
                 processed in several calls and smaller inputs are padded. Defaults to 4 when used in
                 RBLNLlama4ForConditionalGeneration and 1 otherwise.
+            nested_compile_region (bool): Preserve vision layer boundaries as nested compile regions.
+                Set it on the vision submodule config.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 
         Raises:
@@ -56,6 +60,7 @@ class RBLNLlama4VisionModelConfig(RBLNModelConfig):
         """
         super().__init__(**kwargs)
         self.batch_size = _validate_batch_size(batch_size)
+        self.nested_compile_region = nested_compile_region
 
 
 class RBLNLlama4ForConditionalGenerationConfig(RBLNModelConfig):

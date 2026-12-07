@@ -92,7 +92,7 @@ class RBLNAutoencoderKL(RBLNModel):
     @classmethod
     def get_compiled_model(cls, model, rbln_config: RBLNAutoencoderKLConfig) -> dict[str, rebel.RBLNCompiledModel]:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         if rbln_config.uses_encoder:
             expected_models = ["encoder", "decoder"]
         else:

@@ -72,14 +72,19 @@ class Llama4VisionLayer(nn.Module):
         return hidden_states + self.mlp(self.post_attention_layernorm(hidden_states))
 
 
+class Llama4VisionLayerRegion(NestedCompileRegionMixin, Llama4VisionLayer):
+    """Vision layer with a nested compile region around its forward call."""
+
+
 class Llama4VisionModelWrapper(nn.Module):
-    def __init__(self, model):
+    def __init__(self, model, nested_compile_region: bool = False):
         super().__init__()
         self.patch_embedding = model.patch_embedding
         self.class_embedding = model.class_embedding
         self.positional_embedding_vlm = model.positional_embedding_vlm
         self.layernorm_pre = model.layernorm_pre
-        self.layers = nn.ModuleList(Llama4VisionLayer(layer) for layer in model.model.layers)
+        layer_cls = Llama4VisionLayerRegion if nested_compile_region else Llama4VisionLayer
+        self.layers = nn.ModuleList(layer_cls(layer) for layer in model.model.layers)
         self.layernorm_post = model.layernorm_post
         self.vision_adapter = model.vision_adapter
         # HF stores one complex value per rotated pair; expand to the interleaved per-element layout.

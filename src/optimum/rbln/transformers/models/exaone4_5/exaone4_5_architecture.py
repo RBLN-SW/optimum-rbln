@@ -46,10 +46,11 @@ class Exaone4_5VisionTransformerWrapper(nn.Module):
         window_seq_len: int,
         rbln_config: RBLNExaone4_5_VisionModelConfig,
     ):
+        block_cls = Exaone4_5VisionBlockRegion if rbln_config.nested_compile_region else Exaone4_5VisionBlock
         wrapped_blocks = []
         for i, block in enumerate(blocks):
             is_full_attn = i in self.fullatt_block_indexes
-            wrapped_blocks.append(Exaone4_5VisionBlock(block, is_full_attn, window_seq_len, rbln_config))
+            wrapped_blocks.append(block_cls(block, is_full_attn, window_seq_len, rbln_config))
         return nn.ModuleList(wrapped_blocks)
 
     def forward(
@@ -104,6 +105,10 @@ class Exaone4_5VisionBlock(torch.nn.Module):
         )
         hidden_states = hidden_states + self.mlp(self.norm2(hidden_states))
         return hidden_states
+
+
+class Exaone4_5VisionBlockRegion(NestedCompileRegionMixin, Exaone4_5VisionBlock):
+    """Vision block with a nested compile region around its forward call."""
 
 
 def apply_rotary_pos_emb_vision(q, k, cos, sin):

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Any
+
 from ...configuration_generic import RBLNTransformerEncoderForFeatureExtractionConfig
 from ..seq2seq import RBLNModelForSeq2SeqLMConfig
 
@@ -23,6 +25,20 @@ class RBLNT5EncoderModelConfig(RBLNTransformerEncoderForFeatureExtractionConfig)
     This configuration class stores the configuration parameters specific to
     RBLN-optimized T5 encoder models for feature extraction tasks.
     """
+
+    subclass_non_save_attributes = ["nested_compile_region"]
+
+    def __init__(self, nested_compile_region: bool = False, **kwargs: Any):
+        """
+        Args:
+            nested_compile_region (bool): Preserve encoder blocks as nested compile regions using strict export.
+                The first block, which builds the shared relative position bias, is left unmarked.
+                Defaults to False. This compile-time option is not saved in `rbln_config.json`
+                and does not guarantee that the compiler forms a loop.
+            kwargs: Additional arguments passed to the parent RBLNTransformerEncoderForFeatureExtractionConfig.
+        """
+        super().__init__(**kwargs)
+        self.nested_compile_region = nested_compile_region
 
 
 class RBLNT5ForConditionalGenerationConfig(RBLNModelForSeq2SeqLMConfig):

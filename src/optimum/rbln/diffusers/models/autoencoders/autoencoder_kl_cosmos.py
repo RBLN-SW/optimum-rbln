@@ -96,7 +96,7 @@ class RBLNAutoencoderKLCosmos(RBLNModel):
         cls, model, rbln_config: RBLNAutoencoderKLCosmosConfig
     ) -> dict[str, rebel.RBLNCompiledModel]:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {CosmosResnetBlock3d: CosmosResnetBlock3dRegion})
+            model = wrap_diffusers_modules(model, {}, stack_classes={CosmosResnetBlock3d: CosmosResnetBlock3dRegion})
 
         def replaced_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
             if self.temporal_pad != 0:

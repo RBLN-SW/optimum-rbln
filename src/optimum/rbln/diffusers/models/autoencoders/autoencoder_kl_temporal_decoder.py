@@ -64,7 +64,7 @@ class RBLNAutoencoderKLTemporalDecoder(RBLNModel):
         cls, model: torch.nn.Module, rbln_config: RBLNAutoencoderKLTemporalDecoderConfig
     ) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         decoder_model = _VAETemporalDecoder(model)
         decoder_model.num_frames = rbln_config.decode_chunk_size
         decoder_model.eval()

@@ -87,7 +87,7 @@ class RBLNUNetSpatioTemporalConditionModel(RBLNModel):
         cls, model: torch.nn.Module, rbln_config: RBLNUNetSpatioTemporalConditionModelConfig
     ) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         return _UNet_STCM(model).eval()
 
     @classmethod

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 class T5EncoderWrapper(torch.nn.Module):
     def __init__(self, model: "T5EncoderModel", rbln_config: "RBLNT5EncoderModelConfig") -> None:
         super().__init__()
-        patch_encoder_blocks(model.get_encoder())
+        patch_encoder_blocks(model.get_encoder(), nested_compile_region=rbln_config.nested_compile_region)
         self.model = model
         self.rbln_config = rbln_config
 
@@ -73,6 +73,19 @@ class RBLNT5EncoderModel(RBLNTransformerEncoderForFeatureExtraction):
     @classmethod
     def _wrap_model_if_needed(self, model: "PreTrainedModel", rbln_config: RBLNT5EncoderModelConfig):
         return T5EncoderWrapper(model, rbln_config)
+
+    @classmethod
+    def get_compiled_model(cls, model: "PreTrainedModel", rbln_config: RBLNT5EncoderModelConfig):
+        if not rbln_config.nested_compile_region:
+            return super().get_compiled_model(model, rbln_config)
+        # Only a strict export keeps the block regions; the default trace inlines them.
+        return cls.compile(
+            cls._wrap_model_if_needed(model, rbln_config),
+            rbln_compile_config=rbln_config.compile_cfgs[0],
+            create_runtimes=rbln_config.create_runtimes,
+            device=rbln_config.device,
+            model_trace_method="export_strict",
+        )
 
     @classmethod
     def update_rbln_config_using_pipe(

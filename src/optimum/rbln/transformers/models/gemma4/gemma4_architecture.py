@@ -635,6 +635,25 @@ class Gemma4VisionAttention(nn.Module):
         return attn_output, None
 
 
+class Gemma4VisionLayer(nn.Module):
+    # Thin holder so the HF encoder layer can sit behind a nested compile region without copying weights.
+    def __init__(self, layer: nn.Module):
+        super().__init__()
+        self.layer = layer
+
+    def forward(self, hidden_states, attention_mask, position_embeddings, position_ids):
+        return self.layer(
+            hidden_states,
+            attention_mask=attention_mask,
+            position_embeddings=position_embeddings,
+            position_ids=position_ids,
+        )
+
+
+class Gemma4VisionLayerRegion(NestedCompileRegionMixin, Gemma4VisionLayer):
+    """Vision encoder layer with a nested compile region around its forward call."""
+
+
 class Gemma4VisionModelWrapper(nn.Module):
     # The compiled graph covers (in order):
     # 1. The encoder layer chain — model.encoder.layers is registered directly so
@@ -661,12 +680,14 @@ class Gemma4VisionModelWrapper(nn.Module):
     # Output: hidden_states: (batch, num_soft_tokens, hidden_size) — post-pool, post-standardize.
     # The dynamic per-image padding strip after pooling is left to the host.
 
-    def __init__(self, model: PreTrainedModel, num_soft_tokens: int):
+    def __init__(self, model: PreTrainedModel, num_soft_tokens: int, nested_compile_region: bool = False):
         super().__init__()
         for layer in model.encoder.layers:
             layer.self_attn = Gemma4VisionAttention(layer.self_attn)
 
         self.encoder_layers = model.encoder.layers
+        if nested_compile_region:
+            self.encoder_layers = nn.ModuleList(Gemma4VisionLayerRegion(layer) for layer in self.encoder_layers)
         self.pooler = model.pooler
         self.standardize = getattr(model.config, "standardize", False)
         if self.standardize:

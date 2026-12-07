@@ -121,6 +121,8 @@ class RBLNGemma4ForCausalLMConfig(RBLNDecoderOnlyModelForCausalLMConfig):
 
 
 class RBLNGemma4VisionModelConfig(RBLNModelConfig):
+    subclass_non_save_attributes = ["nested_compile_region"]
+
     # The vision encoder takes pre-patched pixel_values of shape (batch, max_patches, 3*patch_size**2)
     # and pixel_position_ids of shape (batch, max_patches, 2).
     # max_patches is derived from max_soft_tokens and pooling_kernel_size via
@@ -133,6 +135,7 @@ class RBLNGemma4VisionModelConfig(RBLNModelConfig):
         pooling_kernel_size: int | None = None,
         patch_size: int | None = None,
         output_hidden_states: bool | None = None,
+        nested_compile_region: bool = False,
         **kwargs: Any,
     ):
         """
@@ -147,6 +150,8 @@ class RBLNGemma4VisionModelConfig(RBLNModelConfig):
                 Defaults to `model_config.pooling_kernel_size` (3 by default).
             patch_size (int | None): Patch height/width in pixels. Defaults to `model_config.patch_size`.
             output_hidden_states (bool | None): Whether to return per-layer hidden states.
+            nested_compile_region (bool): Preserve vision encoder layer boundaries as nested compile regions.
+                Set it on the vision submodule config.
             kwargs: Additional arguments passed to the parent `RBLNModelConfig`.
 
         Raises:
@@ -168,6 +173,7 @@ class RBLNGemma4VisionModelConfig(RBLNModelConfig):
         self.pooling_kernel_size = pooling_kernel_size
         self.patch_size = patch_size
         self.output_hidden_states = output_hidden_states or False
+        self.nested_compile_region = nested_compile_region
 
     def get_max_patches(self) -> int:
         if self.max_soft_tokens is None or self.pooling_kernel_size is None:

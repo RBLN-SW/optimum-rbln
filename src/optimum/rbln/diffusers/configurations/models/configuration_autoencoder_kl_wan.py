@@ -61,7 +61,8 @@ class RBLNAutoencoderKLWanConfig(RBLNModelConfig):
             use_slicing (bool): Run batched requests one sample at a time on the batch-1 compiled graphs.
                 Defaults to True; a batch_size > 1 request is normalized to 1 with a warning.
             nested_compile_region (bool): Preserve repeated blocks as nested compile regions using strict export.
-                Defaults to False. This compile-time option is not saved in `rbln_config.json`
+                Only blocks in a stack of at least 10 consecutive same-class blocks are marked; shorter
+                repeats stay unmarked. Defaults to False. This compile-time option is not saved in `rbln_config.json`
                 and does not guarantee that the compiler forms a loop.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 

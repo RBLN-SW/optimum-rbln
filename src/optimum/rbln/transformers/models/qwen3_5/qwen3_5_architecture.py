@@ -102,6 +102,10 @@ class Qwen3_5VisionBlock(nn.Module):
         return hidden_states
 
 
+class Qwen3_5VisionBlockRegion(NestedCompileRegionMixin, Qwen3_5VisionBlock):
+    """Vision block with a nested compile region around its forward call."""
+
+
 class Qwen3_5VisionModelWrapper(nn.Module):
     """Qwen3.5 vision encoder for RBLN: transformer blocks + merger."""
 
@@ -109,7 +113,8 @@ class Qwen3_5VisionModelWrapper(nn.Module):
         super().__init__()
         self.merger = model.merger
         self.rbln_config = rbln_config
-        self.blocks = nn.ModuleList([Qwen3_5VisionBlock(block, rbln_config) for block in model.blocks])
+        block_cls = Qwen3_5VisionBlockRegion if rbln_config.nested_compile_region else Qwen3_5VisionBlock
+        self.blocks = nn.ModuleList([block_cls(block, rbln_config) for block in model.blocks])
 
     def forward(
         self,

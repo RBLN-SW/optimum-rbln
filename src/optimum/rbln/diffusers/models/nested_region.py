@@ -61,28 +61,50 @@ DIFFUSERS_REGION_CLASSES = {
     SpatioTemporalResBlock: SpatioTemporalResBlockRegion,
 }
 
+# The compiler rolls region calls into a loop, and a loop boundary costs the same however few
+# iterations it holds. UNet/VAE stages repeat a block only 2-4 times (with skip outputs read
+# outside), so such short runs are left unmarked; a real layer stack is ~10+ blocks deep.
+MIN_BLOCK_STACK_LENGTH = 10
+
+
+def _is_block_stack(module: torch.nn.Module) -> bool:
+    return (
+        isinstance(module, torch.nn.ModuleList)
+        and len(module) >= MIN_BLOCK_STACK_LENGTH
+        and len({type(child) for child in module}) == 1
+    )
+
 
 def wrap_diffusers_modules(
-    model: torch.nn.Module, region_classes: dict[type[torch.nn.Module], type[torch.nn.Module]]
+    model: torch.nn.Module,
+    region_classes: dict[type[torch.nn.Module], type[torch.nn.Module]],
+    stack_classes: dict[type[torch.nn.Module], type[torch.nn.Module]] | None = None,
 ) -> torch.nn.Module:
     """Build a compile-time module tree with shared weights and independent module registrations.
 
-    Upstream Diffusers forwards retain their configuration and attribute names. Only the
-    selected block types gain region entry points; the caller's modules remain untouched.
+    Upstream Diffusers forwards retain their configuration and attribute names. Blocks of
+    `region_classes` are replaced wherever they appear; blocks of `stack_classes` only inside a
+    ModuleList of at least `MIN_BLOCK_STACK_LENGTH` same-class blocks. The caller's modules
+    remain untouched.
     """
+    stack_classes = stack_classes or {}
     wrapped_modules = {}
 
-    def wrap(module: torch.nn.Module) -> torch.nn.Module:
+    def wrap(module: torch.nn.Module, in_stack: bool) -> torch.nn.Module:
         if module in wrapped_modules:
             return wrapped_modules[module]
         wrapper_cls = region_classes.get(type(module))
+        if wrapper_cls is None and in_stack:
+            wrapper_cls = stack_classes.get(type(module))
         wrapped = wrapper_cls(module) if wrapper_cls is not None else copy.copy(module)
         wrapped_modules[module] = wrapped
         wrapped._parameters = module._parameters.copy()
         wrapped._buffers = module._buffers.copy()
+        child_in_stack = _is_block_stack(module)
         wrapped._modules = {
-            name: wrap(child) if child is not None else None for name, child in module._modules.items()
+            name: wrap(child, child_in_stack) if child is not None else None
+            for name, child in module._modules.items()
         }
         return wrapped
 
-    return wrap(model)
+    return wrap(model, False)

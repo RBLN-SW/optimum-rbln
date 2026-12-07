@@ -72,7 +72,7 @@ class RBLNVQModel(RBLNModel):
     @classmethod
     def get_compiled_model(cls, model, rbln_config: RBLNVQModelConfig):
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, VQ_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {}, stack_classes=VQ_REGION_CLASSES)
         if rbln_config.uses_encoder:
             expected_models = ["encoder", "decoder"]
         else:

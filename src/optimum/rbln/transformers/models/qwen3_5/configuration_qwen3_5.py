@@ -105,7 +105,15 @@ class RBLNQwen3_5TextModelConfig(RBLNDecoderOnlyModelConfig):
 class RBLNQwen3_5VisionModelConfig(RBLNModelConfig):
     """Vision encoder config for Qwen3.5: per-image `max_seq_len`."""
 
-    def __init__(self, max_seq_len: int | list[int] | None = None, batch_size: int = 1, **kwargs: Any):
+    subclass_non_save_attributes = ["nested_compile_region"]
+
+    def __init__(
+        self,
+        max_seq_len: int | list[int] | None = None,
+        batch_size: int = 1,
+        nested_compile_region: bool = False,
+        **kwargs: Any,
+    ):
         """
         Args:
             max_seq_len (Optional[Union[int, List[int]]]): Vision Transformer attention max sequence
@@ -115,6 +123,8 @@ class RBLNQwen3_5VisionModelConfig(RBLNModelConfig):
                 set this to the max expected resolution to bound compute. Required.
             batch_size (int): the vision encoder runs one image at a time (the parent config forces this
                 by default).
+            nested_compile_region (bool): Preserve vision block boundaries as nested compile regions.
+                The parent config sets it to its own value.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 
         Raises:
@@ -135,6 +145,7 @@ class RBLNQwen3_5VisionModelConfig(RBLNModelConfig):
             raise ValueError("'max_seq_len' must be specified.")
 
         self.max_seq_len = max_seq_len
+        self.nested_compile_region = nested_compile_region
 
 
 class RBLNQwen3_5ModelConfig(RBLNDecoderOnlyModelConfig):
@@ -177,7 +188,12 @@ class RBLNQwen3_5ModelConfig(RBLNDecoderOnlyModelConfig):
                 "The visual encoder output must be injected into inputs_embeds."
             )
         # The vision encoder runs one image at a time, so force batch_size=1 on the submodule.
-        self.visual = self.initialize_submodule_config(submodule_config=visual, force_kwargs=True, batch_size=1)
+        self.visual = self.initialize_submodule_config(
+            submodule_config=visual,
+            force_kwargs=True,
+            batch_size=1,
+            nested_compile_region=self.nested_compile_region,
+        )
         self.gdn_chunk_size = MAX_GDN_CHUNK_SIZE if gdn_chunk_size is None else gdn_chunk_size
         self.linear_attention_layers = linear_attention_layers or []
 
@@ -236,7 +252,12 @@ class RBLNQwen3_5ForConditionalGenerationConfig(RBLNDecoderOnlyModelForCausalLMC
                 "The visual encoder output must be injected into inputs_embeds."
             )
         # The vision encoder runs one image at a time, so force batch_size=1 on the submodule.
-        self.visual = self.initialize_submodule_config(submodule_config=visual, force_kwargs=True, batch_size=1)
+        self.visual = self.initialize_submodule_config(
+            submodule_config=visual,
+            force_kwargs=True,
+            batch_size=1,
+            nested_compile_region=self.nested_compile_region,
+        )
         self.gdn_chunk_size = MAX_GDN_CHUNK_SIZE if gdn_chunk_size is None else gdn_chunk_size
         self.linear_attention_layers = linear_attention_layers or []
         _reject_decoder_batch_bucketing(self)
