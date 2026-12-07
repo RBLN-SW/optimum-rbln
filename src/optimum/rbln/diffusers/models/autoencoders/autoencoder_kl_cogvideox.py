@@ -280,7 +280,6 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
         cfgs = {cfg.compiled_model_name: cfg for cfg in rbln_config.compile_cfgs}
         graphs = dict(zip(cfgs, cls._wrap_model_if_needed(model, rbln_config), strict=True))
 
-        roles = {"decoder_n": "share", "decoder_0": "reuse"} if "decoder_n" in graphs else {}
         compiled = {}
         for name in sorted(graphs, key=("decoder_n", "decoder_0", "encoder").index):
             compiled[name] = cls.compile(
@@ -289,7 +288,7 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device_map[name],
                 example_inputs=device_examples(cfgs[name], cls._is_cache_input),
-                _weight_pool_role=roles.get(name, "standalone"),
+                _weight_pool_role="share" if "decoder_n" in graphs and name.startswith("decoder_") else "standalone",
                 **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
             )
         return {name: compiled[name] for name in cfgs}

@@ -270,7 +270,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
                 device=rbln_config.device,
                 example_inputs=example_inputs,
                 _weight_pool_owner=model,
-                _weight_pool_role="share" if phase == "prefill" else "reuse",
+                _weight_pool_role="share",
                 **trace_options,
             )
             return compiled_model

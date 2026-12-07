@@ -120,7 +120,7 @@ def test_decoder_export(monkeypatch, enabled, phase, gemma, max_seq_len):
 
     def export(model, **kwargs):
         assert "compile_context" not in kwargs
-        assert kwargs["_weight_pool_role"] == ("share" if phase == "prefill" else "reuse")
+        assert kwargs["_weight_pool_role"] == "share"
         assert kwargs.get("model_trace_method") == ("export_strict" if enabled else None)
         result = torch.export.export(clone_nn_module(model), tuple(kwargs["example_inputs"]), strict=enabled)
         assert set(result.graph_signature.inputs_to_parameters.values()) <= set(

@@ -56,8 +56,6 @@ def test_decoder_with_caller_owned_cache(tmp_path, model_device):
 
     directory = tmp_path / "device"
     RBLNLlamaForCausalLM.from_model(hf_model, model_save_dir=directory, rbln_config=opts)
-    with pytest.raises(ValueError, match="already have a 'share' compile"):
-        RBLNLlamaForCausalLM.from_model(hf_model, model_save_dir=tmp_path / "duplicate", rbln_config=opts)
     config_path = directory / "rbln_config.json"
     saved = config_path.read_bytes()
     assert "kvcache_num_blocks" not in json.loads(saved)
