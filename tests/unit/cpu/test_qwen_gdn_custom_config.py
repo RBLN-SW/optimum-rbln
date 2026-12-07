@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from optimum.rbln.transformers.models.qwen3_5 import modeling_qwen3_5
+from optimum.rbln.transformers.models.qwen3_5.modeling_qwen3_5 import validate_gdn_ops
 
 
 def test_gdn_ops_need_a_compiler_that_registers_them(monkeypatch):
@@ -12,4 +13,4 @@ def test_gdn_ops_need_a_compiler_that_registers_them(monkeypatch):
     empty = SimpleNamespace(ops=SimpleNamespace(rbln_custom_ops=object()))
     monkeypatch.setattr(modeling_qwen3_5, "torch", empty)
     with pytest.raises(ValueError, match="chunk_gated_delta_rule"):
-        modeling_qwen3_5.validate_gdn_ops()
+        validate_gdn_ops()

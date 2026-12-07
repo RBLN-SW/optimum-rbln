@@ -34,7 +34,6 @@ from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_rope_utils import build_qwen_mrope_lookup, np_cos, np_sin, qwen_vit_rot_pos_ids
 from ....utils import logging
-from ....utils.deprecation import deprecate_method
 from ...cache_utils import FullAttentionKVCacheMeta, LinearAttentionCacheMeta
 from ...modeling_outputs import RBLNDecoderOnlyOutput, _validate_output_hidden_states
 from ...utils.multimodal_batch_sort import RBLNQwenVLBatchSortMixin
@@ -291,7 +290,7 @@ class RBLNQwen3_5ForCausalLM(RBLNQwen3_5TextModel, RBLNDecoderOnlyModelForCausal
             export=True,
             rbln_config={
                 "num_devices": 1,
-                "kvcache_partition_len": 4096,
+                "kvcache_block_size": 4096,
                 "max_seq_len": 8192,
                 "device": 0,
             },
@@ -410,22 +409,6 @@ class RBLNQwen3_5VisionModel(RBLNModel):
         )
         return (self.pos_embed(interp_indices) * interp_weights[:, :, None]).sum(1)
 
-    # TODO(0.13.0): remove this method with the legacy mask. Every artifact then declares one query row.
-    def _declared_mask_rows(self, max_seq_len: int) -> int:
-        """How many query rows the `max_seq_len` bucket declares: one from the key-padding mask onward,
-        `max_seq_len` for an artifact compiled before it.
-
-        Matched by bucket size, not position: the config sorts `max_seq_len` descending while `forward`
-        searches it ascending.
-        """
-        compile_cfg = self.rbln_config.compile_cfgs[0]
-        buckets = compile_cfg.input_info if compile_cfg.is_multiple_input_info else [compile_cfg.input_info]
-        for input_info in buckets:
-            for name, shape, _ in input_info:
-                if name == "attn_mask" and shape[-1] == max_seq_len:
-                    return shape[-2]
-        raise ValueError(f"No compiled vision bucket takes max_seq_len {max_seq_len}.")
-
     def _pad_hidden_states(
         self,
         hidden_states: torch.Tensor,
@@ -446,38 +429,11 @@ class RBLNQwen3_5VisionModel(RBLNModel):
             sin = torch.cat([sin, pos_padding], dim=0)
             position_embeddings = (cos, sin)
 
-        # TODO(0.13.0): `mask_rows` is always 1 once the legacy mask is gone. Remove the lookup and the
-        # branch, and keep `torch.ones(1, 1, 1, max_seq_len)` with the key-padding fill.
-        mask_rows = self._declared_mask_rows(max_seq_len)
-        attn_mask = torch.ones(1, 1, mask_rows, max_seq_len, dtype=hidden_states.dtype)
-        if valid_len < max_seq_len:
-            if mask_rows > 1:
-                self._mask_padded_keys_and_queries(attn_mask, valid_len)
-            else:
-                self._mask_padded_keys(attn_mask, valid_len)
+        # One key-padding row: mask the padded keys, so every query row attends to the valid keys only.
+        attn_mask = torch.ones(1, 1, 1, max_seq_len, dtype=hidden_states.dtype)
+        attn_mask[:, :, :, valid_len:] = 0
 
         return hidden_states, position_embeddings, attn_mask, valid_len
-
-    # TODO(0.13.0): this is the only fill left once the legacy mask is gone, so it can move back into
-    # `_pad_hidden_states`.
-    @staticmethod
-    def _mask_padded_keys(attn_mask: torch.Tensor, valid_len: int) -> None:
-        """Mask the padded keys, in place. Every query row then attends to the valid keys only."""
-        attn_mask[:, :, :, valid_len:] = 0
-
-    @staticmethod
-    @deprecate_method(
-        version="0.13.0",
-        additional_message=(
-            "It fills the [S, S] attention mask of a vision encoder compiled before the key-padding mask. "
-            "That artifact keeps working; recompile it to stop using this path."
-        ),
-    )
-    def _mask_padded_keys_and_queries(attn_mask: torch.Tensor, valid_len: int) -> None:
-        """Mask the padded keys and the padded query rows, in place, as an artifact compiled before the
-        key-padding mask expects."""
-        attn_mask[:, :, :, valid_len:] = 0
-        attn_mask[:, :, valid_len:, :] = 0
 
     def forward(self, hidden_states: torch.Tensor, grid_thw: torch.Tensor) -> torch.Tensor:
         hidden_states = self.patch_embed(hidden_states).to(self.rbln_config.dtype)
@@ -766,7 +722,7 @@ class RBLNQwen3_5ForConditionalGeneration(RBLNQwenVLBatchSortMixin, RBLNQwen3_5M
                     "device": [0, 1, 2, 3, 4, 5, 6, 7],
                 },
                 "num_devices": 8,
-                "kvcache_partition_len": 16384,
+                "kvcache_block_size": 16384,
                 "max_seq_len": 262144,
                 "device": [0, 1, 2, 3, 4, 5, 6, 7],
             },

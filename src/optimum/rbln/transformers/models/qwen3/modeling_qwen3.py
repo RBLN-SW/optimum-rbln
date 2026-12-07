@@ -47,7 +47,7 @@ class RBLNQwen3ForCausalLM(RBLNDecoderOnlyModelForCausalLM):
             rbln_max_seq_len=40_960,  # default "max_position_embeddings"
             rbln_num_devices=4,
             rbln_attn_impl="flash_attn",
-            rbln_kvcache_partition_len=8192,  # Length of KV cache partitions for flash attention
+            rbln_kvcache_block_size=8192,  # Number of tokens in each KV cache block
         )
         # Using a config dictionary
         rbln_config = {
@@ -55,7 +55,7 @@ class RBLNQwen3ForCausalLM(RBLNDecoderOnlyModelForCausalLM):
             "max_seq_len": 40_960,
             "num_devices": 4,
             "attn_impl": "flash_attn",
-            "kvcache_partition_len": 8192,
+            "kvcache_block_size": 8192,
         }
         model = RBLNQwen3ForCausalLM.from_pretrained(
             "Qwen/Qwen3-4B",
@@ -69,7 +69,7 @@ class RBLNQwen3ForCausalLM(RBLNDecoderOnlyModelForCausalLM):
             max_seq_len=40_960,
             num_devices=4,
             attn_impl="flash_attn",
-            kvcache_partition_len=8192,
+            kvcache_block_size=8192,
         )
         model = RBLNQwen3ForCausalLM.from_pretrained(
             "Qwen/Qwen3-4B",
@@ -109,7 +109,7 @@ class RBLNQwen3Model(RBLNDecoderOnlyModel):
             rbln_max_seq_len=40_960,
             rbln_num_devices=4,
             rbln_attn_impl="flash_attn",
-            rbln_kvcache_partition_len=8192,
+            rbln_kvcache_block_size=8192,
         )
         ```
     """

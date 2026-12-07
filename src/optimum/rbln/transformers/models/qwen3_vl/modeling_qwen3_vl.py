@@ -696,7 +696,7 @@ class RBLNQwen3VLForConditionalGeneration(RBLNQwenVLBatchSortMixin, RBLNQwen3VLM
                     "device": 0,
                 },
                 "num_devices": 8,
-                "kvcache_partition_len": 16_384,
+                "kvcache_block_size": 16_384,
                 "max_seq_len": 262_144,
                 "device": [0, 1, 2, 3, 4, 5, 6, 7],
             },
