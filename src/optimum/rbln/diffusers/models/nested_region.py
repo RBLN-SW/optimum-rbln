@@ -15,8 +15,7 @@
 import copy
 
 import torch
-from diffusers.models.attention import BasicTransformerBlock, JointTransformerBlock, TemporalBasicTransformerBlock
-from diffusers.models.resnet import ResnetBlock2D, ResnetBlockCondNorm2D, SpatioTemporalResBlock
+from diffusers.models.attention import BasicTransformerBlock, JointTransformerBlock
 
 from ...utils.nested_compile_region import NestedCompileRegionMixin
 
@@ -36,34 +35,9 @@ class JointTransformerBlockRegion(NestedCompileRegionMixin, DiffusersModuleWrapp
     pass
 
 
-class TemporalBasicTransformerBlockRegion(
-    NestedCompileRegionMixin, DiffusersModuleWrapper, TemporalBasicTransformerBlock
-):
-    pass
-
-
-class ResnetBlock2DRegion(NestedCompileRegionMixin, DiffusersModuleWrapper, ResnetBlock2D):
-    pass
-
-
-class ResnetBlockCondNorm2DRegion(NestedCompileRegionMixin, DiffusersModuleWrapper, ResnetBlockCondNorm2D):
-    pass
-
-
-class SpatioTemporalResBlockRegion(NestedCompileRegionMixin, DiffusersModuleWrapper, SpatioTemporalResBlock):
-    pass
-
-
-DIFFUSERS_REGION_CLASSES = {
-    BasicTransformerBlock: BasicTransformerBlockRegion,
-    TemporalBasicTransformerBlock: TemporalBasicTransformerBlockRegion,
-    ResnetBlock2D: ResnetBlock2DRegion,
-    SpatioTemporalResBlock: SpatioTemporalResBlockRegion,
-}
-
-# The compiler rolls region calls into a loop, and a loop boundary costs the same however few
-# iterations it holds. UNet/VAE stages repeat a block only 2-4 times (with skip outputs read
-# outside), so such short runs are left unmarked; a real layer stack is ~10+ blocks deep.
+# UNet/ControlNet only. The compiler rolls region calls into a loop, and a loop boundary costs the
+# same however few iterations it holds. UNet stages repeat a block only 1-3 times (with skip outputs
+# read outside), so only a deep transformer stack (SDXL: 10 blocks per Transformer2DModel) is marked.
 MIN_BLOCK_STACK_LENGTH = 10
 
 
@@ -102,8 +76,7 @@ def wrap_diffusers_modules(
         wrapped._buffers = module._buffers.copy()
         child_in_stack = _is_block_stack(module)
         wrapped._modules = {
-            name: wrap(child, child_in_stack) if child is not None else None
-            for name, child in module._modules.items()
+            name: wrap(child, child_in_stack) if child is not None else None for name, child in module._modules.items()
         }
         return wrapped
 

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from diffusers import ControlNetModel
+from diffusers.models.attention import BasicTransformerBlock
 from diffusers.models.controlnets.controlnet import ControlNetOutput
 from transformers import PretrainedConfig
 
@@ -27,7 +28,7 @@ from ....utils.logging import get_logger
 from ....utils.model_utils import get_rbln_model_cls
 from ...configurations import RBLNControlNetModelConfig
 from ...modeling_diffusers import RBLNDiffusionMixin, RBLNDiffusionMixinConfig
-from ..nested_region import DIFFUSERS_REGION_CLASSES, wrap_diffusers_modules
+from ..nested_region import BasicTransformerBlockRegion, wrap_diffusers_modules
 
 
 if TYPE_CHECKING:
@@ -123,7 +124,9 @@ class RBLNControlNetModel(RBLNModel):
     @classmethod
     def _wrap_model_if_needed(cls, model: torch.nn.Module, rbln_config: RBLNModelConfig) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(
+                model, {}, stack_classes={BasicTransformerBlock: BasicTransformerBlockRegion}
+            )
         use_encoder_hidden_states = False
         for down_block in model.down_blocks:
             if use_encoder_hidden_states := getattr(down_block, "has_cross_attention", False):

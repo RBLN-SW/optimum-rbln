@@ -28,7 +28,6 @@ from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
 from ...configurations import RBLNAutoencoderKLTemporalDecoderConfig
 from ...modeling_diffusers import RBLNDiffusionMixin
-from ..nested_region import DIFFUSERS_REGION_CLASSES, wrap_diffusers_modules
 from .vae import (
     DiagonalGaussianDistribution,
     RBLNRuntimeVAEDecoder,
@@ -63,8 +62,6 @@ class RBLNAutoencoderKLTemporalDecoder(RBLNModel):
     def _wrap_model_if_needed(
         cls, model: torch.nn.Module, rbln_config: RBLNAutoencoderKLTemporalDecoderConfig
     ) -> torch.nn.Module:
-        if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         decoder_model = _VAETemporalDecoder(model)
         decoder_model.num_frames = rbln_config.decode_chunk_size
         decoder_model.eval()
@@ -88,7 +85,6 @@ class RBLNAutoencoderKLTemporalDecoder(RBLNModel):
                 rbln_compile_config=rbln_config.compile_cfgs[0],
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device_map["encoder"],
-                **cls._get_trace_kwargs(encoder_model, rbln_config),
             )
             compiled_models["encoder"] = enc_compiled_model
         else:
@@ -98,7 +94,6 @@ class RBLNAutoencoderKLTemporalDecoder(RBLNModel):
             rbln_compile_config=rbln_config.compile_cfgs[-1],
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device_map["decoder"],
-            **cls._get_trace_kwargs(decoder_model, rbln_config),
         )
         compiled_models["decoder"] = dec_compiled_model
 

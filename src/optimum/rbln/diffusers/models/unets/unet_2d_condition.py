@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import torch
+from diffusers.models.attention import BasicTransformerBlock
 from diffusers.models.unets.unet_2d_condition import UNet2DConditionModel, UNet2DConditionOutput
 from transformers import PretrainedConfig
 
@@ -26,7 +27,7 @@ from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
 from ...configurations import RBLNUNet2DConditionModelConfig
 from ...modeling_diffusers import RBLNDiffusionMixin, RBLNDiffusionMixinConfig
-from ..nested_region import DIFFUSERS_REGION_CLASSES, wrap_diffusers_modules
+from ..nested_region import BasicTransformerBlockRegion, wrap_diffusers_modules
 
 
 if TYPE_CHECKING:
@@ -181,7 +182,9 @@ class RBLNUNet2DConditionModel(RBLNModel):
         cls, model: torch.nn.Module, rbln_config: RBLNUNet2DConditionModelConfig
     ) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(
+                model, {}, stack_classes={BasicTransformerBlock: BasicTransformerBlockRegion}
+            )
         if model.config.addition_embed_type == "text_time":
             return _UNet_SDXL(model).eval()
         elif model.config.addition_embed_type == "image":

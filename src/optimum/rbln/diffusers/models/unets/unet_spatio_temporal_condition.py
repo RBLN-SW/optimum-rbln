@@ -29,7 +29,6 @@ from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
 from ...configurations import RBLNUNetSpatioTemporalConditionModelConfig
 from ...modeling_diffusers import RBLNDiffusionMixin, RBLNDiffusionMixinConfig
-from ..nested_region import DIFFUSERS_REGION_CLASSES, wrap_diffusers_modules
 
 
 if TYPE_CHECKING:
@@ -86,8 +85,6 @@ class RBLNUNetSpatioTemporalConditionModel(RBLNModel):
     def _wrap_model_if_needed(
         cls, model: torch.nn.Module, rbln_config: RBLNUNetSpatioTemporalConditionModelConfig
     ) -> torch.nn.Module:
-        if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
         return _UNet_STCM(model).eval()
 
     @classmethod

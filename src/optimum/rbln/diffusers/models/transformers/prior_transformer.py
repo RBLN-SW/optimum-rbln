@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import torch
+from diffusers.models.attention import BasicTransformerBlock
 from diffusers.models.transformers.prior_transformer import PriorTransformer, PriorTransformerOutput
 
 from ....configuration_utils import RBLNCompileConfig, RBLNModelConfig
@@ -25,7 +26,7 @@ from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
 from ...configurations.models import RBLNPriorTransformerConfig
 from ...modeling_diffusers import RBLNDiffusionMixin, RBLNDiffusionMixinConfig
-from ..nested_region import DIFFUSERS_REGION_CLASSES, wrap_diffusers_modules
+from ..nested_region import BasicTransformerBlockRegion, wrap_diffusers_modules
 
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class RBLNPriorTransformer(RBLNModel):
     @classmethod
     def _wrap_model_if_needed(cls, model: torch.nn.Module, rbln_config: RBLNPriorTransformerConfig) -> torch.nn.Module:
         if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(model, {}, stack_classes=DIFFUSERS_REGION_CLASSES)
+            model = wrap_diffusers_modules(model, {BasicTransformerBlock: BasicTransformerBlockRegion})
         return _PriorTransformer(model).eval()
 
     @classmethod

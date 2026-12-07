@@ -17,11 +17,8 @@ from typing import TYPE_CHECKING, Literal, Union
 import rebel
 import torch
 from diffusers.models.autoencoders.autoencoder_kl_wan import (
-    CACHE_T,
     AutoencoderKLWan,
     WanCausalConv3d,
-    WanResample,
-    WanResidualBlock,
 )
 from diffusers.models.autoencoders.vae import DecoderOutput, DiagonalGaussianDistribution
 from diffusers.models.modeling_outputs import AutoencoderKLOutput
@@ -31,7 +28,6 @@ from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....utils.logging import get_logger
 from ...configurations import RBLNAutoencoderKLWanConfig
-from ..nested_region import DiffusersModuleWrapper, wrap_diffusers_modules
 from .vae import RBLNRuntimeWanVAEDecoder, RBLNRuntimeWanVAEEncoder
 
 
@@ -41,59 +37,6 @@ if TYPE_CHECKING:
     from ...modeling_diffusers import RBLNDiffusionMixin, RBLNDiffusionMixinConfig
 
 logger = get_logger(__name__)
-
-
-class WanResidualBlockRegion(DiffusersModuleWrapper, WanResidualBlock):
-    _is_nested_compile_region = True
-
-    @torch.compiler.nested_compile_region
-    def forward_region(self, x, c1, c2):
-        feat_cache = [c1, c2]
-        out = WanResidualBlock.forward(self, x, feat_cache, [0])
-        return out, *feat_cache
-
-    @torch.compiler.nested_compile_region
-    def forward_region_first(self, x):
-        # First chunk: both cache slots are still None, which cannot be a region input.
-        feat_cache = [None, None]
-        out = WanResidualBlock.forward(self, x, feat_cache, [0])
-        return out, *feat_cache
-
-    def forward(self, x, feat_cache=None, feat_idx=None):
-        if feat_cache is None:
-            return WanResidualBlock.forward(self, x)
-        if feat_idx is None:
-            feat_idx = [0]
-        idx = feat_idx[0]
-        if feat_cache[idx] is None:
-            out, *new_cache = self.forward_region_first(x)
-        else:
-            out, *new_cache = self.forward_region(x, feat_cache[idx], feat_cache[idx + 1])
-        feat_cache[idx : idx + 2] = new_cache
-        feat_idx[0] += 2
-        return out
-
-
-# Strict export cannot trace upstream's `feat_cache[idx] == "Rep"` (Tensor == str), so the upsample3d
-# path with a tensor cache is rewritten without it; everything else goes to the upstream forward.
-class WanResampleStrictExport(DiffusersModuleWrapper, WanResample):
-    def forward(self, x, feat_cache=None, feat_idx=None):
-        if feat_idx is None:
-            feat_idx = [0]
-        if feat_cache is None or self.mode != "upsample3d" or feat_cache[feat_idx[0]] is None:
-            return WanResample.forward(self, x, feat_cache, feat_idx)
-        b, c, t, h, w = x.size()
-        idx = feat_idx[0]
-        cache_x = x[:, :, -CACHE_T:, :, :].clone()
-        if cache_x.shape[2] < 2:
-            cache_x = torch.cat([feat_cache[idx][:, :, -1, :, :].unsqueeze(2).to(cache_x.device), cache_x], dim=2)
-        x = self.time_conv(x, feat_cache[idx])
-        feat_cache[idx] = cache_x
-        feat_idx[0] += 1
-        x = x.reshape(b, 2, c, t, h, w)
-        x = torch.stack((x[:, 0, :, :, :, :], x[:, 1, :, :, :, :]), 3)
-        x = x.reshape(b, c, t * 2, h, w)
-        return WanResample.forward(self, x)
 
 
 _CACHE_SPECS = {
@@ -388,12 +331,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
 
     @classmethod
     def _wrap_model_if_needed(cls, model: torch.nn.Module, rbln_config: RBLNAutoencoderKLWanConfig) -> torch.nn.Module:
-        if rbln_config.nested_compile_region:
-            model = wrap_diffusers_modules(
-                model,
-                {WanResample: WanResampleStrictExport},
-                stack_classes={WanResidualBlock: WanResidualBlockRegion},
-            )
         h, w = rbln_config.height, rbln_config.width
         decoder_model_0 = _VAEWanDecoder0(model, height=h, width=w)
         decoder_model_0.eval()
@@ -427,7 +364,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
                 device=cls._device_for(rbln_config, "encoder_0"),
                 example_inputs=enc0_example_inputs,
                 compile_context=context,
-                **cls._get_trace_kwargs(encoder_models[0], rbln_config),
             )
             compiled_models["encoder_0"] = enc_compiled_model_0
             enc_compiled_model_n = cls.compile(
@@ -437,7 +373,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
                 device=cls._device_for(rbln_config, "encoder_n"),
                 example_inputs=encn_example_inputs,
                 compile_context=context,
-                **cls._get_trace_kwargs(encoder_models[1], rbln_config),
             )
             compiled_models["encoder_n"] = enc_compiled_model_n
             dec_models = decoder_models
@@ -454,7 +389,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
             device=cls._device_for(rbln_config, "decoder_0"),
             example_inputs=dec0_example_inputs,
             compile_context=context,
-            **cls._get_trace_kwargs(dec_models[0], rbln_config),
         )
         compiled_models["decoder_0"] = dec_compiled_model_0
 
@@ -465,7 +399,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
             device=cls._device_for(rbln_config, "decoder_n"),
             example_inputs=decn_example_inputs,
             compile_context=context,
-            **cls._get_trace_kwargs(dec_models[1], rbln_config),
         )
         compiled_models["decoder_n"] = dec_compiled_model_n
         return compiled_models

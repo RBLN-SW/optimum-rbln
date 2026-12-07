@@ -44,8 +44,8 @@ class RBLNControlNetModelConfig(RBLNModelConfig):
             text_model_hidden_size (int | None): Hidden size of the text encoder model used
                 for conditioning.
             nested_compile_region (bool): Preserve repeated blocks as nested compile regions using strict export.
-                Only blocks in a stack of at least 10 consecutive same-class blocks are marked; shorter
-                repeats stay unmarked. Defaults to False. This compile-time option is not saved in `rbln_config.json`
+                Only transformer blocks in a stack of at least 10 (e.g. SDXL) are marked; models without
+                such a stack compile with the default trace. Defaults to False. This compile-time option is not saved in `rbln_config.json`
                 and does not guarantee that the compiler forms a loop.
             kwargs: Additional arguments passed to the parent RBLNModelConfig.
 
