@@ -158,8 +158,18 @@ class T5Decoder(Seq2SeqDecoder):
     has_pos_emb = False
 
     def __post_init__(self, model: nn.Module, dec_max_seq_len: int | None = None):
-        self.invert_attention_mask = model.invert_attention_mask
+        self._mask_dtype = model.dtype
         self._dec_position_bias = self.precompute_dec_position_bias(model, dec_max_seq_len)
+
+    def invert_attention_mask(self, attention_mask: torch.Tensor) -> torch.Tensor:
+        if attention_mask.dim() == 3:
+            extended_attention_mask = attention_mask[:, None, :, :]
+        elif attention_mask.dim() == 2:
+            extended_attention_mask = attention_mask[:, None, None, :]
+        else:
+            raise ValueError(f"Expected a 2D or 3D attention mask, got {attention_mask.dim()}D.")
+        extended_attention_mask = extended_attention_mask.to(dtype=self._mask_dtype)
+        return (1.0 - extended_attention_mask) * torch.finfo(self._mask_dtype).min
 
     def precompute_dec_position_bias(self, model, dec_max_length):
         attn_layer = model.block[0].layer[0].SelfAttention

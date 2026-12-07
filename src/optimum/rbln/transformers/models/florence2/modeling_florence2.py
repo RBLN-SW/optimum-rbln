@@ -93,7 +93,7 @@ class RBLNFlorence2ForConditionalGeneration(RBLNModelForSeq2SeqLM):
             )
         super()._validate_generation_mode(generation_mode, generation_config, generation_mode_kwargs)
 
-    def _prepare_encoder_decoder_kwargs_for_generation(
+    def _prepare_text_encoder_decoder_kwargs_for_generation(
         self, inputs_tensor, model_kwargs, model_input_name=None, generation_config=None
     ):
         pixels = model_kwargs.pop("pixel_values").to(self.rbln_config.dtype)

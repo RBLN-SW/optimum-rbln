@@ -910,26 +910,29 @@ class TestIdefics3ForConditionalGeneration(LLMTest.TestLLM):
 
 class TestQwenRotaryLookup(unittest.TestCase):
     def test_qwen_vit_rot_pos_ids_matches_hf(self):
-        from types import SimpleNamespace
+        from transformers.models.qwen2_vl.configuration_qwen2_vl import Qwen2VLVisionConfig
+        from transformers.models.qwen2_vl.modeling_qwen2_vl import Qwen2VLVisionRotaryEmbedding
+        from transformers.vision_utils import get_vision_position_ids
 
-        from transformers.models.qwen2_vl.modeling_qwen2_vl import (
-            Qwen2VisionTransformerPretrainedModel,
-            VisionRotaryEmbedding,
-        )
+        from optimum.rbln.modeling_rope_utils import qwen_vit_rot_pos_ids, qwen_vit_rotary_freqs
 
-        from optimum.rbln.modeling_rope_utils import qwen_vit_rot_pos_ids
-
-        rot = VisionRotaryEmbedding(20)
+        config = Qwen2VLVisionConfig(embed_dim=80, num_heads=2)
+        rot = Qwen2VLVisionRotaryEmbedding(config)
+        x = torch.zeros(1)
         for merge in (1, 2, 4):
             for grid in (
                 torch.tensor([[1, 4 * merge, 4 * merge]]),
                 torch.tensor([[3, 2 * merge, 6 * merge], [1, 8 * merge, 2 * merge]]),
             ):
-                mock = SimpleNamespace(spatial_merge_size=merge, rotary_pos_emb=rot)
-                hf = Qwen2VisionTransformerPretrainedModel.rot_pos_emb(mock, grid)
-                table = rot(torch.arange(int(grid[:, 1:].max())))
-                ours = table[qwen_vit_rot_pos_ids(grid, merge)].flatten(1)
-                assert torch.equal(ours, hf)
+                pos_ids = qwen_vit_rot_pos_ids(grid, merge)
+                assert torch.equal(pos_ids, get_vision_position_ids(grid, merge))
+                hf_cos, hf_sin = rot(x, pos_ids)
+                table = qwen_vit_rotary_freqs((config.embed_dim // config.num_heads) // 2, int(grid[:, 1:].max()))
+                freqs = table[pos_ids].flatten(1)
+                emb = torch.cat((freqs, freqs), dim=-1)
+                assert hf_cos.shape == emb.shape
+                assert (hf_cos - emb.cos()).abs().max().item() < 2e-07
+                assert (hf_sin - emb.sin()).abs().max().item() < 2e-07
 
     def test_qwen_mrope_lookup_matches_hf_module(self):
         from transformers.models.qwen2_vl.configuration_qwen2_vl import Qwen2VLTextConfig
@@ -954,8 +957,8 @@ class TestQwenRotaryLookup(unittest.TestCase):
             )
         )
         x = torch.zeros(1)
-        for rot in (standard, interleaved):
-            lut = build_qwen_mrope_lookup(rot, max_pos)
+        for rot, is_interleaved in ((standard, False), (interleaved, True)):
+            lut = build_qwen_mrope_lookup(rot, max_pos, interleaved=is_interleaved)
             assert isinstance(lut, QwenMRopeLookupTable)
             oob = torch.randint(0, max_pos, (3, 1, 8))
             oob[0, 0, 0] = max_pos + 3  # falls back to the dynamic path

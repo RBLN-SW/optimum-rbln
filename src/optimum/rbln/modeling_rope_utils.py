@@ -65,11 +65,12 @@ class _RotaryEmbedding(Protocol):
 class QwenMRopeLookupTable:
     """Deterministic drop-in for host-side HF rotary modules: cos/sin tables built once
     via np_cos/np_sin, gathered per call; out-of-range positions use the bit-identical
-    dynamic numpy path. Handles standard mrope ([3, bs, seq, dim], merge in caller) and
-    interleaved mrope (axis selection baked into the gather index). Default rope_type only.
+    dynamic numpy path. Returns the merged [bs, seq, dim] layout of the HF module, with the
+    T/H/W axis of each column (chunked or interleaved mrope sections) baked into the gather
+    index. Default rope_type only.
     """
 
-    def __init__(self, rotary_emb: _RotaryEmbedding, max_seq_len: int):
+    def __init__(self, rotary_emb: _RotaryEmbedding, max_seq_len: int, interleaved: bool = False):
         self.attention_scaling = rotary_emb.attention_scaling
         half_dim = rotary_emb.inv_freq.shape[0]
         self.inv_freq_full = torch.cat([rotary_emb.inv_freq.float()] * 2)
@@ -78,14 +79,17 @@ class QwenMRopeLookupTable:
         self.cos_table = np_cos(vals) * self.attention_scaling
         self.sin_table = np_sin(vals) * self.attention_scaling
 
-        self.interleave_index: torch.Tensor | None = None
-        if hasattr(rotary_emb, "apply_interleaved_mrope"):
-            section = rotary_emb.mrope_section
+        section = list(rotary_emb.mrope_section)
+        if interleaved:
             sigma = torch.zeros(half_dim, dtype=torch.long)
             sigma[1 : section[1] * 3 : 3] = 1
             sigma[2 : section[2] * 3 : 3] = 2
-            self.interleave_index = torch.cat([sigma, sigma])
-            self.col_index = torch.arange(2 * half_dim)
+        else:
+            if sum(section) != half_dim:
+                raise ValueError(f"mrope_section {section} must sum to half the rotary dim ({half_dim}).")
+            sigma = torch.repeat_interleave(torch.arange(3), torch.tensor(section))
+        self.axis_index = torch.cat([sigma, sigma])
+        self.col_index = torch.arange(2 * half_dim)
 
     def _dynamic(self, pos_per_column: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         vals = pos_per_column.float() * self.inv_freq_full
@@ -94,26 +98,30 @@ class QwenMRopeLookupTable:
     def __call__(self, x: torch.Tensor, position_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         if position_ids.ndim == 2:
             position_ids = position_ids[None, ...].expand(3, *position_ids.shape)
-        if self.interleave_index is None:
-            if position_ids.min() >= 0 and position_ids.max() < self.table_len:
-                return self.cos_table[position_ids], self.sin_table[position_ids]
-            return self._dynamic(position_ids[..., None])
-        pos_sel = position_ids[self.interleave_index].permute(1, 2, 0)
+        pos_sel = position_ids[self.axis_index].permute(1, 2, 0)
         if pos_sel.min() >= 0 and pos_sel.max() < self.table_len:
             return self.cos_table[pos_sel, self.col_index], self.sin_table[pos_sel, self.col_index]
         return self._dynamic(pos_sel)
 
 
-def build_qwen_mrope_lookup(rotary_emb: _RotaryEmbedding, max_seq_len: int) -> QwenMRopeLookupTable | _RotaryEmbedding:
+def build_qwen_mrope_lookup(
+    rotary_emb: _RotaryEmbedding, max_seq_len: int, interleaved: bool = False
+) -> QwenMRopeLookupTable | _RotaryEmbedding:
     # the table only requires inv_freq to be static after load; dynamic/longrope mutate it at runtime
     rope_type = getattr(rotary_emb, "rope_type", "default")
     if rope_type not in ("dynamic", "longrope"):
-        return QwenMRopeLookupTable(rotary_emb, max_seq_len)
+        return QwenMRopeLookupTable(rotary_emb, max_seq_len, interleaved)
     logger.warning(
         f"rope_type={rope_type!r} cannot use the deterministic rotary lookup table; "
         "host cos/sin stays on the torch path and may vary with the thread configuration."
     )
     return rotary_emb
+
+
+def qwen_vit_rotary_freqs(dim: int, max_seq_len: int) -> torch.Tensor:
+    """Build the per-axis frequency table used by compiled Qwen-family ViT graphs."""
+    inv_freq = 1.0 / (10000.0 ** (torch.arange(0, dim, 2, dtype=torch.float32) / dim))
+    return torch.arange(max_seq_len).unsqueeze(-1) * inv_freq
 
 
 def qwen_vit_rot_pos_ids(grid_thw: torch.Tensor, spatial_merge_size: int) -> torch.Tensor:

@@ -22,7 +22,7 @@ from torch import nn
 from transformers import PixtralVisionConfig, PixtralVisionModel
 from transformers.initialization import no_init_weights
 from transformers.modeling_outputs import BaseModelOutput
-from transformers.models.pixtral.modeling_pixtral import PixtralRMSNorm, PixtralRotaryEmbedding
+from transformers.models.pixtral.modeling_pixtral import PixtralRMSNorm, PixtralVisionRotaryEmbedding
 
 from ....configuration_utils import RBLNCompileConfig, RBLNModelConfig
 from ....modeling import RBLNModel
@@ -51,7 +51,7 @@ class RBLNRuntimePixtralVisionModel(RBLNPytorchRuntime):
     ) -> None:
         super().__init__(runtime, **kwargs)
         self.config = config
-        self.patch_positional_embedding = PixtralRotaryEmbedding(config)
+        self.patch_positional_embedding = PixtralVisionRotaryEmbedding(config)
         self.patch_size = config.patch_size
         self.image_size = config.image_size
         self.hidden_size = config.hidden_size
@@ -106,11 +106,8 @@ class RBLNRuntimePixtralVisionModel(RBLNPytorchRuntime):
                 patch_embed_seq, (0, 0, 0, H_max_p * W_max_p - patch_embed_seq.shape[1]), "constant", value=0
             )
 
-            max_w_from_config = self.image_size // self.patch_size
             mesh = torch.meshgrid(torch.arange(h_patched_original), torch.arange(w_patched_original), indexing="ij")
-            h_grid, v_grid = torch.stack(mesh, dim=-1).reshape(-1, 2).chunk(2, -1)
-            ids = h_grid * max_w_from_config + v_grid
-            position_ids = ids[:, 0]
+            position_ids = torch.stack(mesh, dim=-1).reshape(-1, 2)
 
             position_embeddings = self.patch_positional_embedding(patch_embed_seq, position_ids)
             cos = nn.functional.pad(

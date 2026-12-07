@@ -245,6 +245,8 @@ class RBLNLlavaNextForConditionalGeneration(RBLNModel, RBLNImageIndexedBatchSort
         model_inputs = {}
 
         if is_prefill_phase:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
             generate_idx = attention_mask.sum(dim=-1, keepdim=True).int()
             cache_position = None
             model_inputs.update({"image_sizes": image_sizes})

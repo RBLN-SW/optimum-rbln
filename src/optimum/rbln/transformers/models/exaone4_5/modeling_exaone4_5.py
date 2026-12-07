@@ -24,14 +24,13 @@ from transformers.models.exaone4_5.configuration_exaone4_5 import Exaone4_5_Conf
 from transformers.models.exaone4_5.modeling_exaone4_5 import (
     Exaone4_5_PatchEmbed,
     Exaone4_5_VisionModel,
-    Exaone4_5_VisionRotaryEmbedding,
 )
 from transformers.vision_utils import get_vision_window_index
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
-from ....modeling_rope_utils import np_cos, np_sin, qwen_vit_rot_pos_ids
+from ....modeling_rope_utils import np_cos, np_sin, qwen_vit_rot_pos_ids, qwen_vit_rotary_freqs
 from ....utils.logging import get_logger
 from ...modeling_outputs import RBLNDecoderOnlyOutput, _validate_output_hidden_states
 from ...utils.multimodal_batch_sort import RBLNQwenVLBatchSortMixin, _matched_token_counts
@@ -89,9 +88,7 @@ class RBLNExaone4_5_VisionModel(RBLNModel):
         self.patch_size = config.patch_size
         self.spatial_merge_size = config.spatial_merge_size
         self.spatial_merge_unit = config.spatial_merge_size * config.spatial_merge_size
-        freq_table = Exaone4_5_VisionRotaryEmbedding((config.hidden_size // config.num_heads) // 2)(
-            torch.arange(int(self.max_seq_len.max()))
-        )
+        freq_table = qwen_vit_rotary_freqs((config.hidden_size // config.num_heads) // 2, int(self.max_seq_len.max()))
         self.rotary_cos_table = np_cos(freq_table)
         self.rotary_sin_table = np_sin(freq_table)
         with no_init_weights():
@@ -526,6 +523,8 @@ class RBLNExaone4_5_ForConditionalGeneration(
         is_prefill_phase = generate_idx is None
 
         if is_prefill_phase:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
             generate_idx = attention_mask.sum(dim=-1, keepdim=True).int()
             cache_position = None
             model_inputs.update({"input_ids": input_ids})

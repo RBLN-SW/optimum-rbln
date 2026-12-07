@@ -27,13 +27,18 @@ from transformers.models.qwen3_5.modeling_qwen3_5 import (
     Qwen3_5TextRotaryEmbedding,
     Qwen3_5VisionModel,
     Qwen3_5VisionPatchEmbed,
-    Qwen3_5VisionRotaryEmbedding,
 )
 from transformers.vision_utils import get_vision_interpolation_indices_and_weights
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
-from ....modeling_rope_utils import build_qwen_mrope_lookup, np_cos, np_sin, qwen_vit_rot_pos_ids
+from ....modeling_rope_utils import (
+    build_qwen_mrope_lookup,
+    np_cos,
+    np_sin,
+    qwen_vit_rot_pos_ids,
+    qwen_vit_rotary_freqs,
+)
 from ....utils import logging
 from ...cache_utils import FullAttentionKVCacheMeta, LinearAttentionCacheMeta
 from ...modeling_outputs import RBLNDecoderOnlyOutput, _validate_output_hidden_states
@@ -344,7 +349,7 @@ class RBLNQwen3_5VisionModel(RBLNModel):
 
         head_dim = config.hidden_size // config.num_heads
         # Precompute the rotary cos/sin tables up to the largest ViT bucket
-        _freq_table = Qwen3_5VisionRotaryEmbedding(head_dim // 2)(torch.arange(int(self.max_seq_len.max().item())))
+        _freq_table = qwen_vit_rotary_freqs(head_dim // 2, int(self.max_seq_len.max().item()))
         self.rotary_cos_table = np_cos(_freq_table)
         self.rotary_sin_table = np_sin(_freq_table)
 
@@ -530,7 +535,7 @@ class RBLNQwen3_5Model(RBLNDecoderOnlyModel):
         super().__post_init__(**kwargs)
         self.visual = self.rbln_submodules[0]
         self.rotary_emb = build_qwen_mrope_lookup(
-            self._rotary_emb_class(self.config.text_config), self.rbln_config.max_seq_len
+            self._rotary_emb_class(self.config.text_config), self.rbln_config.max_seq_len, interleaved=True
         )
         if not self.can_generate():
             self.block_tables = torch.arange(self.rbln_config.kvcache_num_blocks, dtype=torch.int16)
@@ -790,6 +795,8 @@ class RBLNQwen3_5ForConditionalGeneration(RBLNQwenVLBatchSortMixin, RBLNQwen3_5M
         model_inputs = {}
         is_prefill_phase = generate_idx is None
         if is_prefill_phase:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
             generate_idx = attention_mask.sum(dim=-1, keepdim=True).int()
             cache_position = None
             model_inputs.update({"input_ids": input_ids})
