@@ -5,7 +5,7 @@ import torch
 
 from ..utils.logging import get_logger
 from ..utils.runtime_utils import parse_byte_size, resolve_npu_or_none
-from .device_kv_cache import (
+from .kv_cache import (
     cache_requests,
     cache_shards,
     fit_cache_blocks,

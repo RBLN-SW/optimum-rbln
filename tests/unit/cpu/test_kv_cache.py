@@ -5,8 +5,8 @@ import pytest
 import torch
 
 from optimum.rbln.transformers import modeling_attention_utils
-from optimum.rbln.transformers.device_kv_cache import (
-    DeviceKVCache,
+from optimum.rbln.transformers.kv_cache import (
+    KVCache,
     allocator_reserved,
     cache_shape_override,
     fit_cache_blocks,
@@ -43,7 +43,7 @@ def test_shared_symbol_only_on_resizable_cache_inputs():
 
 
 def test_prefill_and_decode_share_cache_with_inputs_after_cache():
-    cache = DeviceKVCache(config(meta("kv"), meta("conv", False)), torch.device("cpu"), 5)
+    cache = KVCache(config(meta("kv"), meta("conv", False)), torch.device("cpu"), 5)
     runtime = Mock(_index_to_input_name={0: "tokens", 1: "kv", 2: "conv", 3: "mask"})
     prefill, decode = BoundInputRuntime(runtime, cache.tensors), BoundInputRuntime(runtime, cache.tensors)
     mask = torch.ones(1)

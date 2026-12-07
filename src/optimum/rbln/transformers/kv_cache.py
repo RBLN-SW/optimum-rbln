@@ -46,7 +46,7 @@ def cache_shape_override(config: RBLNDecoderOnlyModelConfig, compile_config: RBL
     return (symbols, shapes) if symbols else None
 
 
-class DeviceKVCache:
+class KVCache:
     def __init__(self, config: RBLNDecoderOnlyModelConfig, device: torch.device, num_blocks: int):
         lower = (
             config.num_min_blocks if any(meta.can_resize for meta in config.cache_metas) else config.num_full_blocks
