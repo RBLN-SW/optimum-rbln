@@ -91,18 +91,6 @@ class RBLNUNetSpatioTemporalConditionModel(RBLNModel):
         return _UNet_STCM(model).eval()
 
     @classmethod
-    def get_compiled_model(cls, model: torch.nn.Module, rbln_config: RBLNUNetSpatioTemporalConditionModelConfig):
-        if not rbln_config.nested_compile_region:
-            return super().get_compiled_model(model, rbln_config)
-        return cls.compile(
-            cls._wrap_model_if_needed(model, rbln_config),
-            rbln_compile_config=rbln_config.compile_cfgs[0],
-            create_runtimes=rbln_config.create_runtimes,
-            device=rbln_config.device,
-            model_trace_method="export_strict",
-        )
-
-    @classmethod
     def get_unet_sample_size(
         cls,
         pipe: RBLNDiffusionMixin,

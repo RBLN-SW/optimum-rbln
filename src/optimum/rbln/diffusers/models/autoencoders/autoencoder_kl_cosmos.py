@@ -117,7 +117,7 @@ class RBLNAutoencoderKLCosmos(RBLNModel):
                     rbln_compile_config=rbln_config.compile_cfgs[0],
                     create_runtimes=rbln_config.create_runtimes,
                     device=rbln_config.device_map["encoder"],
-                    **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
+                    **cls._get_trace_kwargs(encoder_model, rbln_config),
                 )
                 compiled_models["encoder"] = enc_compiled_model
             else:
@@ -127,7 +127,7 @@ class RBLNAutoencoderKLCosmos(RBLNModel):
                 rbln_compile_config=rbln_config.compile_cfgs[-1],
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device_map["decoder"],
-                **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
+                **cls._get_trace_kwargs(decoder_model, rbln_config),
             )
             compiled_models["decoder"] = dec_compiled_model
 

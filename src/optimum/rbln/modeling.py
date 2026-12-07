@@ -28,6 +28,7 @@ from transformers.modeling_outputs import BaseModelOutput
 from .configuration_utils import DEFAULT_COMPILED_MODEL_NAME, RBLNModelConfig
 from .modeling_base import Preprocessor, RBLNBaseModel
 from .utils.logging import get_logger
+from .utils.nested_compile_region import has_nested_compile_region
 
 
 if TYPE_CHECKING:
@@ -77,8 +78,24 @@ class RBLNModel(RBLNBaseModel):
             rbln_compile_config=rbln_compile_config,
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device,
+            **cls._get_trace_kwargs(wrapped_model, rbln_config),
         )
         return compiled_model
+
+    @classmethod
+    def _get_trace_kwargs(cls, wrapped_model: torch.nn.Module, rbln_config: RBLNModelConfig) -> dict[str, Any]:
+        # Only a strict export keeps nested compile regions; the default trace inlines them.
+        # A model that opted in but got no region (e.g. no block stack long enough) keeps the
+        # default trace, so the option never changes the graph without adding a region.
+        if not getattr(rbln_config, "nested_compile_region", False):
+            return {}
+        if not has_nested_compile_region(wrapped_model):
+            logger.warning(
+                f"{cls.__name__}: `nested_compile_region` is set, but {type(wrapped_model).__name__} has no "
+                "nested compile region. Compiling it with the default trace."
+            )
+            return {}
+        return {"model_trace_method": "export_strict"}
 
     @classmethod
     def _update_rbln_config(

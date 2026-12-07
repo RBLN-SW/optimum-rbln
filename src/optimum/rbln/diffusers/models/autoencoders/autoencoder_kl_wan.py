@@ -44,6 +44,8 @@ logger = get_logger(__name__)
 
 
 class WanResidualBlockRegion(DiffusersModuleWrapper, WanResidualBlock):
+    _is_nested_compile_region = True
+
     @torch.compiler.nested_compile_region
     def forward_region(self, x, c1, c2):
         feat_cache = [c1, c2]
@@ -413,7 +415,6 @@ class RBLNAutoencoderKLWan(RBLNModel):
     @classmethod
     def get_compiled_model(cls, model, rbln_config: RBLNAutoencoderKLWanConfig) -> dict[str, rebel.RBLNCompiledModel]:
         compiled_models = {}
-        trace_kwargs = {"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}
         # E0 and EN wrap the SAME vae.encoder -> share its weights on device (use_weight_sharing).
         context = CompileContext(use_weight_sharing=True)
         if rbln_config.uses_encoder:
@@ -426,7 +427,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
                 device=cls._device_for(rbln_config, "encoder_0"),
                 example_inputs=enc0_example_inputs,
                 compile_context=context,
-                **trace_kwargs,
+                **cls._get_trace_kwargs(encoder_models[0], rbln_config),
             )
             compiled_models["encoder_0"] = enc_compiled_model_0
             enc_compiled_model_n = cls.compile(
@@ -436,7 +437,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
                 device=cls._device_for(rbln_config, "encoder_n"),
                 example_inputs=encn_example_inputs,
                 compile_context=context,
-                **trace_kwargs,
+                **cls._get_trace_kwargs(encoder_models[1], rbln_config),
             )
             compiled_models["encoder_n"] = enc_compiled_model_n
             dec_models = decoder_models
@@ -453,7 +454,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
             device=cls._device_for(rbln_config, "decoder_0"),
             example_inputs=dec0_example_inputs,
             compile_context=context,
-            **trace_kwargs,
+            **cls._get_trace_kwargs(dec_models[0], rbln_config),
         )
         compiled_models["decoder_0"] = dec_compiled_model_0
 
@@ -464,7 +465,7 @@ class RBLNAutoencoderKLWan(RBLNModel):
             device=cls._device_for(rbln_config, "decoder_n"),
             example_inputs=decn_example_inputs,
             compile_context=context,
-            **trace_kwargs,
+            **cls._get_trace_kwargs(dec_models[1], rbln_config),
         )
         compiled_models["decoder_n"] = dec_compiled_model_n
         return compiled_models

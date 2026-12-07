@@ -306,7 +306,7 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
                 device=rbln_config.device_map[name],
                 example_inputs=example_inputs[name],
                 compile_context=context,
-                **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
+                **cls._get_trace_kwargs(graphs[name], rbln_config),
             )
         return {name: compiled[name] for name in cfgs}
 

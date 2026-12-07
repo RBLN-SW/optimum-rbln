@@ -92,6 +92,7 @@ def patch_encoder_blocks(encoder: nn.Module, nested_compile_region: bool = False
     for block in encoder.block:
         if nested_compile_region:
             block._encoder_block_region = MethodType(_encoder_block_region, block)
+            block._is_nested_compile_region = True
             block.forward = MethodType(_encoder_block_region_forward, block)
         else:
             block.forward = MethodType(_encoder_block_forward, block)

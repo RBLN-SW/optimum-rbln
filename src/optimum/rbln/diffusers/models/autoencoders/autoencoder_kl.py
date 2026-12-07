@@ -112,7 +112,7 @@ class RBLNAutoencoderKL(RBLNModel):
                 rbln_compile_config=rbln_config.compile_cfgs[i],
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device_map[model_name],
-                **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
+                **cls._get_trace_kwargs(wrapped_model, rbln_config),
             )
 
         return compiled_models

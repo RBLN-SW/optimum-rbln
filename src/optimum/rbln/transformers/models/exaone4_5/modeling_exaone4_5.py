@@ -121,19 +121,6 @@ class RBLNExaone4_5_VisionModel(RBLNModel):
     def _wrap_model_if_needed(cls, model: "PreTrainedModel", rbln_config: RBLNExaone4_5_VisionModelConfig):
         return Exaone4_5VisionTransformerWrapper(model, rbln_config).eval()
 
-    @classmethod
-    def get_compiled_model(cls, model: "PreTrainedModel", rbln_config: RBLNExaone4_5_VisionModelConfig):
-        if not rbln_config.nested_compile_region:
-            return super().get_compiled_model(model, rbln_config)
-        # Only a strict export keeps the block regions; the default trace inlines them.
-        return cls.compile(
-            cls._wrap_model_if_needed(model, rbln_config),
-            rbln_compile_config=rbln_config.compile_cfgs[0],
-            create_runtimes=rbln_config.create_runtimes,
-            device=rbln_config.device,
-            model_trace_method="export_strict",
-        )
-
     def __getattr__(self, __name: str) -> Any:
         def redirect(func):
             return lambda *pargs, **kwargs: func(self, *pargs, **kwargs)
