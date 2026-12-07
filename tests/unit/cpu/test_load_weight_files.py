@@ -11,7 +11,6 @@ WEIGHTS = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors
 
 
 def _cache(root: Path, files: list[str]) -> Path:
-    """A Hub cache holding `org/model` at `main`, as huggingface_hub lays it out."""
     repo = root / "models--org--model"
     (repo / "refs").mkdir(parents=True)
     (repo / "refs" / "main").write_text(SHA)

@@ -260,17 +260,13 @@ def load_weight_files(
 ) -> list[str]:
     """
     Discover and download safetensors files for the given model id.
-
-    A Hub id resolves through `snapshot_download`, which reads the local cache when
-    the Hub is not reachable (`HF_HUB_OFFLINE=1` or `local_files_only=True`); listing
-    the repository first would need the Hub even when every file is cached.
     """
     exception_keywords = exception_keywords or []
     if os.path.isdir(model_id):
         safetensor_files = glob.glob(f"{model_id}/*.safetensors")
     else:
-        try:
-            snapshot = snapshot_download(
+        snapshot = Path(
+            snapshot_download(
                 repo_id=model_id,
                 revision=revision,
                 token=token,
@@ -280,12 +276,10 @@ def load_weight_files(
                 allow_patterns=["*.safetensors"],
                 ignore_patterns=[f"*{glob.escape(keyword)}*" for keyword in exception_keywords],
             )
-        except Exception as e:
-            logger.error(f"Failed to download safetensors files from Hugging Face Hub: {e}")
-            raise e
+        )
         safetensor_files = sorted(
             str(path)
-            for path in Path(snapshot).rglob("*.safetensors")
+            for path in snapshot.rglob("*.safetensors")
             if not any(keyword in path.relative_to(snapshot).as_posix() for keyword in exception_keywords)
         )
 
