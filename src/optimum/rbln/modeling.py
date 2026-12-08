@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, Union, get_args, get_orig
 
 import rebel
 import torch
+from huggingface_hub import constants
 from huggingface_hub.constants import HUGGINGFACE_HUB_CACHE
 from transformers import PretrainedConfig
 from transformers.modeling_outputs import BaseModelOutput
@@ -264,7 +265,8 @@ class RBLNModel(RBLNBaseModel):
             revision=revision,
             cache_dir=cache_dir,
             token=token,
-            local_files_only=local_files_only,
+            # diffusers asks the Hub for the shard list unless told local_files_only, offline too.
+            local_files_only=local_files_only or constants.HF_HUB_OFFLINE,
             force_download=force_download,
             trust_remote_code=trust_remote_code,
             **kwargs,
