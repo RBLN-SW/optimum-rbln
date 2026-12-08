@@ -265,7 +265,6 @@ class RBLNModel(RBLNBaseModel):
             revision=revision,
             cache_dir=cache_dir,
             token=token,
-            # diffusers asks the Hub for the shard list unless told local_files_only, offline too.
             local_files_only=local_files_only or constants.HF_HUB_OFFLINE,
             force_download=force_download,
             trust_remote_code=trust_remote_code,
