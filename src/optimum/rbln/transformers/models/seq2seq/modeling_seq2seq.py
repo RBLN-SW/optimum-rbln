@@ -384,7 +384,7 @@ class RBLNModelForSeq2SeqLM(RBLNModel, GenerationMixin, ABC):
             logits=logits,
         )
 
-    def _prepare_encoder_decoder_kwargs_for_generation(
+    def _prepare_text_encoder_decoder_kwargs_for_generation(
         self,
         inputs_tensor: torch.Tensor,
         model_kwargs,

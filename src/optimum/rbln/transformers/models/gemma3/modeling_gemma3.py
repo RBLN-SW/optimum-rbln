@@ -162,6 +162,8 @@ class RBLNGemma3ForConditionalGeneration(RBLNModel, RBLNImageIndexedBatchSortMix
     ):
         # Prepare HF generation
         is_prefill_phase = generate_idx is None
+        if is_prefill_phase and attention_mask is None:
+            attention_mask = torch.ones_like(input_ids)
 
         model_inputs = self.language_model.prepare_inputs_for_generation(
             input_ids=input_ids,

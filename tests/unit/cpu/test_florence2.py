@@ -121,7 +121,7 @@ class TestFlorence2Encoder:
         pixels = torch.arange(2, dtype=torch.float32).view(2, 1, 1, 1).expand(2, 3, 768, 768)
         kwargs = {"pixel_values": pixels, "attention_mask": mask}
         model._validate_model_kwargs(dict(kwargs))
-        result = model._prepare_encoder_decoder_kwargs_for_generation(ids, kwargs)
+        result = model._prepare_text_encoder_decoder_kwargs_for_generation(ids, kwargs)
 
         assert len(observed["calls"]) == 2
         assert "pixel_values" not in result

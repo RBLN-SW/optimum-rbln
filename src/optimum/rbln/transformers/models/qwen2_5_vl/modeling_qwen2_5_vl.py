@@ -28,7 +28,6 @@ from transformers import (
 from transformers.initialization import no_init_weights
 from transformers.models.qwen2_5_vl.modeling_qwen2_5_vl import (
     Qwen2_5_VisionPatchEmbed,
-    Qwen2_5_VisionRotaryEmbedding,
     Qwen2_5_VisionTransformerPretrainedModel,
     Qwen2_5_VLModel,
     Qwen2_5_VLRotaryEmbedding,
@@ -38,7 +37,13 @@ from transformers.vision_utils import get_vision_window_index
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
-from ....modeling_rope_utils import build_qwen_mrope_lookup, np_cos, np_sin, qwen_vit_rot_pos_ids
+from ....modeling_rope_utils import (
+    build_qwen_mrope_lookup,
+    np_cos,
+    np_sin,
+    qwen_vit_rot_pos_ids,
+    qwen_vit_rotary_freqs,
+)
 from ....utils.logging import get_logger
 from ...modeling_outputs import RBLNDecoderOnlyOutput, _validate_output_hidden_states
 from ...utils.multimodal_batch_sort import RBLNQwenVLBatchSortMixin
@@ -72,9 +77,7 @@ class RBLNQwen2_5_VisionTransformerPretrainedModel(RBLNModel):
         self.patch_size = config.spatial_patch_size
         self.spatial_merge_size = config.spatial_merge_size
         self.spatial_merge_unit = config.spatial_merge_size * config.spatial_merge_size
-        freq_table = Qwen2_5_VisionRotaryEmbedding((config.hidden_size // config.num_heads) // 2)(
-            torch.arange(int(self.max_seq_len.max()))
-        )
+        freq_table = qwen_vit_rotary_freqs((config.hidden_size // config.num_heads) // 2, int(self.max_seq_len.max()))
         self.rotary_cos_table = np_cos(freq_table)
         self.rotary_sin_table = np_sin(freq_table)
         with no_init_weights():
@@ -432,17 +435,8 @@ class RBLNQwen2_5_VLModel(RBLNDecoderOnlyModel):
 
     def _get_position_embeddings(self, hidden_states, position_ids):
         cos, sin = self.rotary_emb(hidden_states, position_ids)
-        mrope_section = self.config.text_config.rope_scaling["mrope_section"] * 2
-        cos = (
-            torch.cat([m[i % 3] for i, m in enumerate(cos.split(mrope_section, dim=-1))], dim=-1)
-            .unsqueeze(1)
-            .to(self.rbln_config.dtype)
-        )
-        sin = (
-            torch.cat([m[i % 3] for i, m in enumerate(sin.split(mrope_section, dim=-1))], dim=-1)
-            .unsqueeze(1)
-            .to(self.rbln_config.dtype)
-        )
+        cos = cos.unsqueeze(1).to(self.rbln_config.dtype)
+        sin = sin.unsqueeze(1).to(self.rbln_config.dtype)
         return torch.stack([cos, sin])
 
     def _preprocess_prefill(
@@ -698,6 +692,8 @@ class RBLNQwen2_5_VLForConditionalGeneration(
         is_prefill_phase = generate_idx is None
 
         if is_prefill_phase:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
             generate_idx = attention_mask.sum(dim=-1, keepdim=True).int()
             cache_position = None
             model_inputs.update({"input_ids": input_ids})

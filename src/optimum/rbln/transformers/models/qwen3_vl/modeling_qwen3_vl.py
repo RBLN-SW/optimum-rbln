@@ -30,14 +30,19 @@ from transformers.models.qwen3_vl.modeling_qwen3_vl import (
     Qwen3VLTextRotaryEmbedding,
     Qwen3VLVisionModel,
     Qwen3VLVisionPatchEmbed,
-    Qwen3VLVisionRotaryEmbedding,
 )
 from transformers.vision_utils import get_vision_interpolation_indices_and_weights
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
-from ....modeling_rope_utils import build_qwen_mrope_lookup, np_cos, np_sin, qwen_vit_rot_pos_ids
+from ....modeling_rope_utils import (
+    build_qwen_mrope_lookup,
+    np_cos,
+    np_sin,
+    qwen_vit_rot_pos_ids,
+    qwen_vit_rotary_freqs,
+)
 from ....utils.logging import get_logger
 from ...modeling_outputs import RBLNDecoderOnlyOutput, _validate_output_hidden_states
 from ...utils.multimodal_batch_sort import RBLNQwenVLBatchSortMixin, _per_sample_patch_lens, _permute_flat_segments
@@ -74,7 +79,7 @@ class RBLNQwen3VLVisionModel(RBLNModel):
         self.spatial_merge_unit = config.spatial_merge_size * config.spatial_merge_size
 
         head_dim = config.hidden_size // config.num_heads
-        freq_table = Qwen3VLVisionRotaryEmbedding(head_dim // 2)(torch.arange(int(self.max_seq_len.max())))
+        freq_table = qwen_vit_rotary_freqs(head_dim // 2, int(self.max_seq_len.max()))
         self.rotary_cos_table = np_cos(freq_table)
         self.rotary_sin_table = np_sin(freq_table)
         self.deepstack_visual_indexes = config.deepstack_visual_indexes
@@ -277,7 +282,7 @@ class RBLNQwen3VLModel(RBLNDecoderOnlyModel):
         super().__post_init__(**kwargs)
         self.visual = self.rbln_submodules[0]
         self.rotary_emb = build_qwen_mrope_lookup(
-            self._rotary_emb_class(self.config.text_config), self.rbln_config.max_seq_len
+            self._rotary_emb_class(self.config.text_config), self.rbln_config.max_seq_len, interleaved=True
         )
         if not self.can_generate():
             self.block_tables = torch.arange(self.rbln_config.kvcache_num_blocks, dtype=torch.int16)
@@ -799,6 +804,8 @@ class RBLNQwen3VLForConditionalGeneration(RBLNQwenVLBatchSortMixin, RBLNQwen3VLM
         is_prefill_phase = generate_idx is None
 
         if is_prefill_phase:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
             generate_idx = attention_mask.sum(dim=-1, keepdim=True).int()
             cache_position = None
             model_inputs.update({"input_ids": input_ids})
