@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import rebel
 import torch
-from rebel.compile_context import CompileContext
 from transformers import PretrainedConfig, TimeSeriesTransformerForPrediction, TimeSeriesTransformerModel
 from transformers.initialization import no_init_weights
 from transformers.modeling_outputs import SampleTSPredictionOutput, Seq2SeqTSModelOutput
@@ -37,7 +36,8 @@ from transformers.modeling_outputs import SampleTSPredictionOutput, Seq2SeqTSMod
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
-from ....utils.runtime_utils import RBLNPytorchRuntime
+from ....utils.runtime_utils import RBLNPytorchRuntime, bind_device_state, device_examples
+from ...cache_utils import is_seq2seq_cache_input
 from ...modeling_outputs import RBLNSeq2SeqTSDecoderOutput
 from .configuration_time_series_transformer import RBLNTimeSeriesTransformerForPredictionConfig
 from .time_series_transformers_architecture import TimeSeriesTransformersWrapper
@@ -169,23 +169,9 @@ class RBLNTimeSeriesTransformerForPrediction(RBLNModel):
         enc_compile_config = rbln_config.compile_cfgs[0]
         dec_compile_config = rbln_config.compile_cfgs[1]
 
-        context = CompileContext(use_weight_sharing=False)
-
-        enc_example_inputs = enc_compile_config.get_dummy_inputs(fill=0)
-
-        # Mark encoder's static tensors (cross kv states)
-        static_tensors = {}
-        for (name, _, _), tensor in zip(enc_compile_config.input_info, enc_example_inputs, strict=False):
-            if "key_value_states" in name:
-                static_tensors[name] = tensor
-                context.mark_static_address(tensor, name)
-
-        dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
-
-        # Mark decoder's static tensors (self kv states)
-        for (name, _, _), tensor in zip(dec_compile_config.input_info, dec_example_inputs, strict=False):
-            if "key_value_states" in name:
-                context.mark_static_address(tensor, name)
+        cache_tensors = {}
+        enc_example_inputs = device_examples(enc_compile_config, is_seq2seq_cache_input, cache_tensors)
+        dec_example_inputs = device_examples(dec_compile_config, is_seq2seq_cache_input, cache_tensors)
 
         compiled_encoder = cls.compile(
             wrapped_model.encoder,
@@ -193,7 +179,6 @@ class RBLNTimeSeriesTransformerForPrediction(RBLNModel):
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device,
             example_inputs=enc_example_inputs,
-            compile_context=context,
         )
 
         compiled_decoder = cls.compile(
@@ -202,7 +187,6 @@ class RBLNTimeSeriesTransformerForPrediction(RBLNModel):
             create_runtimes=rbln_config.create_runtimes,
             device=rbln_config.device,
             example_inputs=dec_example_inputs,
-            compile_context=context,
         )
 
         return {"encoder": compiled_encoder, "decoder": compiled_decoder}
@@ -322,7 +306,7 @@ class RBLNTimeSeriesTransformerForPrediction(RBLNModel):
         if any(model_name not in rbln_config.device_map for model_name in ["encoder", "decoder"]):
             cls._raise_missing_compiled_file_error(["encoder", "decoder"])
 
-        return [
+        runtimes = [
             rebel.Runtime(
                 compiled_models[0],
                 tensor_type="pt",
@@ -338,6 +322,7 @@ class RBLNTimeSeriesTransformerForPrediction(RBLNModel):
                 timeout=rbln_config.timeout,
             ),
         ]
+        return bind_device_state(runtimes, rbln_config.compile_cfgs, is_seq2seq_cache_input)
 
     def validate_batch_size(self, **kwargs):
         for k, v in kwargs.items():

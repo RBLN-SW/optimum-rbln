@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from .models.decoderonly.configuration_decoderonly import RBLNDecoderOnlyModelForCausalLMConfig
 
 
+def is_seq2seq_cache_input(name: str) -> bool:
+    return "key_value_states" in name
+
+
 @dataclass
 class CacheMeta(RBLNSerializableConfigProtocol):
     """
@@ -32,7 +36,7 @@ class CacheMeta(RBLNSerializableConfigProtocol):
 
         CacheMeta
         ├─ KVCacheMeta                # paged KV: [num_blocks, 2, num_heads, 1, block_size, head_dim]
-        │   ├─ FullAttentionKVCacheMeta      # resizable when is_auto (grown after compile)
+        │   ├─ FullAttentionKVCacheMeta      # dynamic block count when is_auto
         │   └─ SlidingWindowAttentionKVCacheMeta      # fixed-size window
         └─ LinearAttentionCacheMeta   # conv/recurrent state; raw model-computed shape, never resized
 
@@ -114,9 +118,6 @@ class CacheMeta(RBLNSerializableConfigProtocol):
 class KVCacheMeta(CacheMeta):
     """Paged KV cache holding a layer's key and value in one tensor,
     ``shape == [num_blocks, 2, num_heads, 1, block_size, head_dim]``.
-
-    Artifacts compiled before the two were merged carry one meta per key and per value cache,
-    ``shape == [num_blocks, num_heads, block_size, head_dim]``; the block axes read the same.
     """
 
     @property
@@ -136,8 +137,8 @@ class KVCacheMeta(CacheMeta):
 
 @dataclass
 class FullAttentionKVCacheMeta(KVCacheMeta):
-    """Full-attention paged KV cache. The only resizable cache: when ``is_auto`` it compiles with a
-    single block and is grown to the estimated block count after compilation."""
+    """Full-attention paged KV cache. The only resizable cache: when ``is_auto``, one block is used
+    for export and the runtime tensor uses the resolved block count."""
 
     is_auto: bool
     layer_type: ClassVar[str] = "full_attention"
@@ -163,11 +164,8 @@ class FullAttentionKVCacheMeta(KVCacheMeta):
         block_size = rbln_config.kvcache_block_size
         if block_size is None:
             raise ValueError("`kvcache_block_size` must be set to build the KV cache.")
-        if rbln_config.is_auto_num_blocks:
-            num_blocks, is_auto = rbln_config.num_full_blocks, True
-        else:
-            num_blocks, is_auto = rbln_config.kvcache_num_blocks, False
-        validated_num_blocks = cls._validate_num_blocks(num_blocks)
+        is_auto = rbln_config.attn_impl == "flash_attn"
+        validated_num_blocks = cls._validate_num_blocks(rbln_config.num_full_blocks)
         shape = [validated_num_blocks, 2, num_key_value_heads, 1, block_size, head_dim]
         return cls(name=name, layer_index=layer_index, shape=shape, dtype=dtype, is_auto=is_auto)
 

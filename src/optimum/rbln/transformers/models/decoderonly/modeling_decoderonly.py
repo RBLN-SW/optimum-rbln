@@ -19,7 +19,6 @@ from typing import Any
 
 import rebel
 import torch
-from rebel.compile_context import CompileContext
 from transformers import AutoModel, AutoModelForCausalLM, PretrainedConfig, PreTrainedModel
 from transformers.initialization import no_init_weights
 from transformers.modeling_outputs import BaseModelOutputWithPast
@@ -28,8 +27,12 @@ from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
 from ....utils.logging import get_logger
-from ....utils.runtime_utils import npu_is_cr13_or_later
+from ....utils.runtime_utils import BoundInputRuntime, npu_is_cr13_or_later, runtime_cache_device
 from ...cache_utils import FullAttentionKVCacheMeta, SlidingWindowAttentionKVCacheMeta
+from ...kv_cache import (
+    KVCache,
+    cache_shape_override,
+)
 from ...modeling_attention_utils import (
     RBLNDecoderOnlyFlashAttentionMixin,
     set_default_values,
@@ -75,6 +78,19 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
     _decoder_wrapper_cls = DecoderOnlyWrapper
     _use_rotary_emb = True
 
+    def __init__(self, models, config, rbln_config, *args, **kwargs):
+        self._kv_cache = None
+        if models:
+            device = runtime_cache_device(models)
+            blocks = rbln_config.kvcache_num_blocks
+            if not blocks and (
+                rbln_config.memory_budget is not None or any(meta.can_resize for meta in rbln_config.cache_metas)
+            ):
+                blocks = self.estimate_num_kvcache_blocks(kwargs["rbln_compiled_models"], rbln_config, device=device)
+            self._kv_cache = KVCache(rbln_config, device, blocks or rbln_config.num_full_blocks)
+            models = [BoundInputRuntime(runtime, self._kv_cache.tensors) for runtime in models]
+        super().__init__(models, config, rbln_config, *args, **kwargs)
+
     def __post_init__(self, **kwargs):
         if self.rbln_config.use_inputs_embeds:
             # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch
@@ -88,7 +104,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
 
     def setup_runtime(self):
         # Initialize resources to be used across Runtime instances (prefill and decode phases)
-        page_table_manager = RBLNPageTableManager(self.rbln_config)
+        page_table_manager = RBLNPageTableManager(self.rbln_config, self.get_kvcache_num_blocks())
         if self.rbln_config.use_position_ids:
             dec_attn_mask = torch.zeros(self.rbln_config.batch_size, self.rbln_config.max_seq_len, dtype=self.dtype)
         else:
@@ -220,7 +236,7 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
         return self.rbln_config.attn_impl
 
     def get_kvcache_num_blocks(self) -> int:
-        return self.rbln_config.kvcache_num_blocks
+        return self._kv_cache.num_blocks if self._kv_cache is not None else 0
 
     @classmethod
     def _wrap_model_if_needed(cls, model: PreTrainedModel, rbln_config: "RBLNDecoderOnlyModelConfig"):
@@ -230,9 +246,9 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
     def _compile_model(
         cls,
         wrapped_model,
+        model,
         compile_config,
         example_inputs,
-        compile_context,
         rbln_config: RBLNDecoderOnlyModelForCausalLMConfig,
         quantization=None,
         phase: str = "prefill",
@@ -244,13 +260,17 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
             original_linear = torch.nn.functional.linear
             torch.nn.functional.linear = torch.ops.rbln_custom_ops.linear
             trace_options = {"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}
+            override = cache_shape_override(rbln_config, compile_config)
+            if override is not None:
+                trace_options["dynamic_shape_override"] = override
             compiled_model = cls.compile(
                 wrapped_model,
                 compile_config,
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device,
                 example_inputs=example_inputs,
-                compile_context=compile_context,
+                _weight_pool_owner=model,
+                _weight_pool_role="share",
                 **trace_options,
             )
             return compiled_model
@@ -259,18 +279,14 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
             if quantization:
                 quantization.maybe_reset_quantization_env()
 
-    @classmethod
-    def _get_compile_context(cls, compile_config: RBLNCompileConfig, example_inputs: list[torch.Tensor]):
-        context = CompileContext(use_weight_sharing=True)
-
-        # Mark static tensors (self kv states)
-        static_tensors = {}
-        for (name, _, _), tensor in zip(compile_config.input_info, example_inputs, strict=False):
-            if "past_key_values" in name:
-                static_tensors[name] = tensor
-                context.mark_static_address(tensor, name)
-
-        return context, static_tensors
+    @staticmethod
+    def _prefill_compile_inputs(compile_config: RBLNCompileConfig, config: RBLNDecoderOnlyModelConfig):
+        cache_tensors = {
+            meta.name: torch.empty(meta.compile_shape, dtype=getattr(torch, meta.dtype), device="rbln")
+            for meta in config.cache_metas
+        }
+        inputs = compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
+        return inputs, cache_tensors
 
     @classmethod
     @torch.inference_mode()
@@ -278,17 +294,14 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
         wrapped_model = cls._wrap_model_if_needed(model, rbln_config)
         prefill_compile_config = rbln_config.compile_cfgs[0]
 
-        # Here we use meta tensor, for the memory efficiency.
-        meta_tensor_names = [name for name, _, _ in prefill_compile_config.input_info if "past_key_values" in name]
-        prefill_example_inputs = prefill_compile_config.get_dummy_inputs(fill=0, meta_tensor_names=meta_tensor_names)
-        context, static_tensors = cls._get_compile_context(prefill_compile_config, prefill_example_inputs)
+        prefill_example_inputs, cache_tensors = cls._prefill_compile_inputs(prefill_compile_config, rbln_config)
 
         compiled_models: dict[str, rebel.RBLNCompiledModel] = {}
         compiled_models["prefill"] = cls._compile_model(
             wrapped_model,
+            model,
             prefill_compile_config,
             prefill_example_inputs,
-            context,
             rbln_config,
             rbln_config.quantization,
             phase="prefill",
@@ -297,13 +310,13 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
         if rbln_config.use_image_prefill:
             image_prefill_compile_config = rbln_config.compile_cfgs[rbln_config.image_prefill_runtime_idx]
             image_prefill_example_inputs = image_prefill_compile_config.get_dummy_inputs(
-                fill=0, static_tensors=static_tensors
+                fill=0, static_tensors=cache_tensors
             )
             compiled_image_prefill = cls._compile_model(
                 wrapped_model,
+                model,
                 image_prefill_compile_config,
                 image_prefill_example_inputs,
-                context,
                 rbln_config,
                 rbln_config.quantization,
                 phase="image_prefill",
@@ -317,20 +330,17 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
                 rbln_config.compile_cfgs[rbln_config.decoder_runtime_idx :],
                 strict=False,
             ):
-                dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
+                dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_decoder = cls._compile_model(
                     wrapped_model,
+                    model,
                     dec_compile_config,
                     dec_example_inputs,
-                    context,
                     rbln_config,
                     rbln_config.quantization,
                     phase="decode",
                 )
                 compiled_models[f"decoder_batch_{batch_size}"] = compiled_decoder
-
-        if rbln_config.is_auto_num_blocks:
-            cls.set_kvcache_num_blocks_after_compilation(compiled_models, rbln_config)
 
         return compiled_models
 
@@ -518,33 +528,6 @@ class RBLNDecoderOnlyModel(RBLNModel, RBLNDecoderOnlyFlashAttentionMixin):
             kvcache_block_size=rbln_config.kvcache_block_size,
             max_seq_len=rbln_config.max_seq_len,
         )
-
-        # Validate kvcache_num_blocks against `num_min_blocks` / `num_full_blocks`.
-        if rbln_config.attn_impl == "flash_attn":
-            if rbln_config.is_auto_num_blocks:
-                # Do nothing
-                pass
-
-            elif rbln_config.kvcache_num_blocks > rbln_config.num_full_blocks:
-                logger.warning(
-                    f"The set `kvcache_num_blocks` ({rbln_config.kvcache_num_blocks}) is greater"
-                    f" than the required number of blocks ({rbln_config.num_full_blocks})."
-                    "This can cause a failure during model compilation."
-                )
-            elif rbln_config.kvcache_num_blocks < rbln_config.num_min_blocks:
-                raise ValueError(
-                    f"The set `kvcache_num_blocks` ({rbln_config.kvcache_num_blocks}) is less"
-                    f" than the minimum number of blocks ({rbln_config.num_min_blocks})."
-                )
-        elif rbln_config.is_auto_num_blocks:
-            # Eager attention should use fixed number of blocks.
-            rbln_config.kvcache_num_blocks = rbln_config.num_full_blocks
-        elif rbln_config.kvcache_num_blocks > rbln_config.num_full_blocks:
-            logger.warning(
-                f"The set `kvcache_num_blocks` ({rbln_config.kvcache_num_blocks}) is greater"
-                f" than the required number of blocks ({rbln_config.num_full_blocks})."
-                "This can cause a failure during model compilation."
-            )
 
         return rbln_config
 

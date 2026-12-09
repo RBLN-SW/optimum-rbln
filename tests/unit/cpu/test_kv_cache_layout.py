@@ -16,7 +16,7 @@ from optimum.rbln.transformers.models.decoderonly.decoderonly_architecture impor
 def _cache_config(**overrides):
     config = {
         "kvcache_block_size": 1024,
-        "is_auto_num_blocks": True,
+        "attn_impl": "flash_attn",
         "num_full_blocks": 8,
         "kvcache_num_blocks": 0,
         "sliding_window": 512,
@@ -43,25 +43,35 @@ def test_full_attention_meta_holds_key_and_value():
     assert (meta.num_blocks, meta.block_size) == (8, 1024)
 
 
+@pytest.mark.parametrize(
+    ("attention", "count", "compile_blocks"), [("flash_attn", 6, 1), ("eager", 0, 8), ("eager", 6, 8)]
+)
+def test_compile_shape_for_block_count(attention, count, compile_blocks):
+    cfg = _cache_config(attn_impl=attention, kvcache_num_blocks=count)
+    meta = FullAttentionKVCacheMeta.from_config("kv", 0, 4, 64, "float16", cfg)
+    assert meta.compile_shape[0] == compile_blocks
+    assert meta.can_resize == (attention == "flash_attn")
+
+
 def test_sliding_window_meta_holds_key_and_value():
     meta = SlidingWindowAttentionKVCacheMeta.from_config("past_key_values_1", 1, 4, 64, "float16", _cache_config())
     assert meta.shape == meta.compile_shape == [2, 2, 4, 1, 512, 64]
     assert (meta.num_blocks, meta.block_size, meta.can_resize) == (2, 512, False)
 
 
-def test_serialized_separate_cache_meta_keeps_its_geometry():
+def test_serialized_full_attention_cache_meta_keeps_its_geometry():
     meta = CacheMeta.from_serialized(
         {
             "name": "past_key_values_1",
             "layer_index": 0,
-            "shape": [8, 4, 1024, 64],
+            "shape": [8, 2, 4, 1, 1024, 64],
             "layer_type": "full_attention",
             "is_auto": False,
             "dtype": "float16",
         }
     )
     assert isinstance(meta, FullAttentionKVCacheMeta)
-    assert (meta.num_blocks, meta.block_size, meta.compile_shape) == (8, 1024, [8, 4, 1024, 64])
+    assert (meta.num_blocks, meta.block_size, meta.compile_shape) == (8, 1024, [8, 2, 4, 1, 1024, 64])
 
 
 QK_MASK = {"use_attention_mask": True}

@@ -219,6 +219,29 @@ def test_submodule_config_object():
     assert model.rbln_config.language_model.batch_size == 2
 
 
+def test_decoder_block_count_is_load_only(tmp_path):
+    path = tmp_path / "rbln_config.json"
+    RBLNLlamaForCausalLMConfig(attn_impl="flash_attn", kvcache_num_blocks=6).save(path)
+    saved = json.loads(path.read_text())
+    assert "kvcache_num_blocks" not in saved
+
+    assert RBLNLlamaForCausalLMConfig.from_pretrained(path).kvcache_num_blocks is None
+    loaded = RBLNLlamaForCausalLMConfig.from_pretrained(path, rbln_kvcache_num_blocks=7)
+    assert loaded.kvcache_num_blocks == 7
+    loaded.save(path)
+    assert json.loads(path.read_text()) == saved
+
+
+def test_decoder_memory_budget_is_load_only(tmp_path):
+    path = tmp_path / "rbln_config.json"
+    RBLNLlamaForCausalLMConfig().save(path)
+    config = RBLNLlamaForCausalLMConfig.from_pretrained(path, rbln_memory_budget="80%", rbln_kvcache_num_blocks=0)
+    assert config.memory_budget == "80%"
+    config.save(path)
+    assert "memory_budget" not in json.loads(path.read_text())
+    assert RBLNLlamaForCausalLMConfig.from_pretrained(path).memory_budget is None
+
+
 def test_logits_to_keep_zero_survives_construction_and_reload(tmp_path):
     cfg = RBLNLlamaForCausalLMConfig(logits_to_keep=0)
     assert cfg.logits_to_keep == 0

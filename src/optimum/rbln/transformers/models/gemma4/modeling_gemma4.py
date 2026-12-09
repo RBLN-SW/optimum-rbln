@@ -352,16 +352,14 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
         wrapped_model = cls._wrap_model_if_needed(model, rbln_config)
         prefill_compile_config = rbln_config.compile_cfgs[0]
 
-        meta_tensor_names = [name for name, _, _ in prefill_compile_config.input_info if "past_key_values" in name]
-        prefill_example_inputs = prefill_compile_config.get_dummy_inputs(fill=0, meta_tensor_names=meta_tensor_names)
-        context, static_tensors = cls._get_compile_context(prefill_compile_config, prefill_example_inputs)
+        prefill_example_inputs, cache_tensors = cls._prefill_compile_inputs(prefill_compile_config, rbln_config)
 
         compiled_models = {}
         compiled_models["prefill"] = cls._compile_model(
             wrapped_model,
+            model,
             prefill_compile_config,
             prefill_example_inputs,
-            context,
             rbln_config,
             rbln_config.quantization,
             phase="prefill",
@@ -374,12 +372,12 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
             for chunk_size, ip_compile_config in zip(
                 rbln_config.image_prefill_chunk_size, ip_compile_configs, strict=True
             ):
-                ip_example_inputs = ip_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
+                ip_example_inputs = ip_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_models[f"image_prefill_{chunk_size}"] = cls._compile_model(
                     wrapped_model,
+                    model,
                     ip_compile_config,
                     ip_example_inputs,
-                    context,
                     rbln_config,
                     rbln_config.quantization,
                     phase="image_prefill",
@@ -392,19 +390,16 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
                 rbln_config.compile_cfgs[rbln_config.decoder_runtime_idx :],
                 strict=False,
             ):
-                dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=static_tensors)
+                dec_example_inputs = dec_compile_config.get_dummy_inputs(fill=0, static_tensors=cache_tensors)
                 compiled_models[f"decoder_batch_{batch_size}"] = cls._compile_model(
                     wrapped_model,
+                    model,
                     dec_compile_config,
                     dec_example_inputs,
-                    context,
                     rbln_config,
                     rbln_config.quantization,
                     phase="decode",
                 )
-
-        if rbln_config.is_auto_num_blocks:
-            cls.set_kvcache_num_blocks_after_compilation(compiled_models, rbln_config)
 
         return compiled_models
 
@@ -463,7 +458,7 @@ class RBLNGemma4ForCausalLM(RBLNMoeLoadMixin, RBLNDecoderOnlyModelForCausalLM):
 
     def setup_runtime(self):
         dec_attn_mask = torch.zeros(self.rbln_config.batch_size, self.rbln_config.max_seq_len, dtype=self.dtype)
-        page_table_manager = RBLNPageTableManager(self.rbln_config)
+        page_table_manager = RBLNPageTableManager(self.rbln_config, self.get_kvcache_num_blocks())
 
         common_kwargs = {
             "main_input_name": "inputs_embeds" if self.rbln_config.use_inputs_embeds else "input_ids",
@@ -689,7 +684,7 @@ class RBLNGemma4ForConditionalGeneration(RBLNMoeLoadMixin, RBLNModel, RBLNImageI
         return self.rbln_config.language_model.attn_impl
 
     def get_kvcache_num_blocks(self) -> int:
-        return self.rbln_config.language_model.kvcache_num_blocks
+        return self.language_model.get_kvcache_num_blocks()
 
     def get_input_embeddings(self):
         return self.language_model.get_input_embeddings()

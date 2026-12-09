@@ -38,7 +38,7 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
 
     _default_phases = ["prefill"]
     _default_logits_to_keep = 0
-    subclass_non_save_attributes = ["memory_budget", "nested_compile_region"]
+    subclass_non_save_attributes = ["memory_budget", "nested_compile_region", "kvcache_num_blocks"]
 
     def __init__(
         self,
@@ -100,14 +100,10 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
                 RBLN-CR NPUs and 128 otherwise. Must be a positive integer.
                 Affects prefill performance and memory usage.
             kvcache_num_blocks (int | None): The total number of blocks to allocate for the
-                PagedAttention KV cache at compile time. Defaults to 0 (automatically determined).
+                PagedAttention KV cache. With flash attention, 0 selects the capacity at load time.
                 See the "KV Cache Number of Blocks (`kvcache_num_blocks`)" section below for details.
-            memory_budget (int | float | str | None): Usable DRAM budget (system reserve
-                excluded) used when auto-estimating `kvcache_num_blocks`. Prefer a float in (0, 1]
-                as a fraction of the NPU available DRAM (e.g. 0.8 for 80%). A "80%" string is also
-                accepted (convenient for passing through the compile CLI), as are bytes given as an
-                int or string ("10GB", "512MB"). Defaults to None (the full NPU available DRAM).
-                Must not exceed the target NPU's available DRAM.
+            memory_budget (int | float | str | None): Per-NPU DRAM limit for automatic KV cache sizing at load.
+                Accepts a fraction such as 0.8 or "80%", or a byte size such as "10GB". Includes memory already in use.
             decoder_batch_sizes (list[int] | None): A list of batch sizes for which separate decoder models will be compiled.
                 This allows the model to handle varying batch sizes efficiently during generation. If not specified,
                 defaults to a list containing only the model's main batch size. When specifying multiple batch sizes:
@@ -170,16 +166,11 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
 
         KV Cache Number of Blocks:
             `kvcache_num_blocks` controls the total number of memory blocks allocated for the PagedAttention KV cache
-            at compile time. Each block holds `kvcache_block_size` tokens of Key and Value states.
+            used by the model. Each block holds `kvcache_block_size` tokens of Key and Value states.
 
-            - **Automatic Determination (Default)**: If `kvcache_num_blocks` is `0` (default), the number of blocks
-                is automatically determined during compilation to fit within the available DRAM on the NPU. This allows
-                the model to utilize the remaining memory after compilation without manual tuning, providing optimal
-                cache capacity for better performance with long sequences or larger batches.
-            - **Manual Setting**: You can explicitly set the number of blocks to a positive integer. This provides
-                finer control but requires careful consideration of memory limits. Setting it too high may lead to
-                compilation errors if it exceeds available memory. The system will issue warnings if your
-                setting exceeds the estimated maximum.
+            - For flash attention, zero selects the capacity from available device memory after loading the
+                model. Set `rbln_kvcache_num_blocks` when loading to select a capacity for this instance.
+            - Eager attention uses the block dimension recorded in the compiled input shape.
             - **Performance Impact**: A larger number of blocks reduces the likelihood of cache eviction,
                 which is beneficial for tasks involving many long sequences or large batch sizes, enabling
                 higher throughput. However, allocating more blocks consumes more memory.
@@ -189,9 +180,6 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
                 available for every item in the batch. The system will log warnings or raise errors if
                 these constraints are violated (e.g., if `kvcache_num_blocks` is less than `batch_size`).
 
-            The optimal value depends on the specific model, task, hardware, and desired trade-off
-            between performance and memory usage. Automatic determination (default) provides a robust starting point
-            that adapts to the available DRAM on the NPU at compile time.
         """
 
         super().__init__(**kwargs)
@@ -247,9 +235,9 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
         self.attn_impl = attn_impl
         self.kvcache_block_size = kvcache_block_size
         self.prefill_chunk_size = prefill_chunk_size
-        self.kvcache_num_blocks = kvcache_num_blocks if kvcache_num_blocks is not None else 0
+        self.kvcache_num_blocks = kvcache_num_blocks or None
         self.memory_budget = memory_budget
-        if self.memory_budget is not None and self.kvcache_num_blocks > 0:
+        if self.memory_budget is not None and (self.kvcache_num_blocks or 0) > 0:
             raise ValueError(
                 "`memory_budget` and an explicit `kvcache_num_blocks` are mutually exclusive. "
                 "`memory_budget` only guides automatic block estimation, which runs when "
@@ -373,11 +361,6 @@ class RBLNDecoderOnlyModelConfig(RBLNModelConfig):
         if self.quantization:
             return self.quantization.nbits_per_param
         return 16
-
-    @property
-    def is_auto_num_blocks(self) -> bool:
-        """Returns True if kvcache_num_blocks will be automatically determined during compilation to fit within the available DRAM on the NPU."""
-        return self.kvcache_num_blocks == 0
 
     @property
     def num_full_blocks(self) -> int:

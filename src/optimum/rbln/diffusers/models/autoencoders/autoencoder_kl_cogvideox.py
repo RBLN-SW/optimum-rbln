@@ -26,12 +26,12 @@ from diffusers.models.autoencoders.autoencoder_kl_cogvideox import (
 )
 from diffusers.models.autoencoders.vae import DecoderOutput, DiagonalGaussianDistribution
 from diffusers.models.modeling_outputs import AutoencoderKLOutput
-from rebel.compile_context import CompileContext
 
 from ....configuration_utils import RBLNCompileConfig
 from ....modeling import RBLNModel
 from ....modeling_base import Preprocessor
 from ....utils.nested_compile_region import NestedCompileRegionMixin
+from ....utils.runtime_utils import bind_device_state, device_examples
 from ...configurations import RBLNAutoencoderKLCogVideoXConfig
 from ..nested_region import DiffusersModuleWrapper, wrap_diffusers_modules
 from .vae import RBLNRuntimeCogVideoXVAEDecoder, RBLNRuntimeCogVideoXVAEEncoder
@@ -190,7 +190,7 @@ class _VAECogVideoXDecoderN(_VAECogVideoXDecoder):
         conv_cache = {}
         self.conv_in_cache.put(conv_cache, conv_in_cache)
         for cache, buffer in zip(self.static_caches, buffers, strict=True):
-            cache.put(conv_cache, cache.from_cache(buffer).to(z.dtype))
+            cache.put(conv_cache, cache.from_cache(buffer).to(z))
         return self._decode(z, conv_cache, buffers)
 
 
@@ -280,21 +280,6 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
         cfgs = {cfg.compiled_model_name: cfg for cfg in rbln_config.compile_cfgs}
         graphs = dict(zip(cfgs, cls._wrap_model_if_needed(model, rbln_config), strict=True))
 
-        # decoder_0 and decoder_n wrap the same vae.decoder and share its weights on the device.
-        context = CompileContext(use_weight_sharing=True)
-        example_inputs = {"decoder_0": cfgs["decoder_0"].get_dummy_inputs(fill=0)}
-        buffers = {
-            name: tensor
-            for (name, _, _), tensor in zip(cfgs["decoder_0"].input_info, example_inputs["decoder_0"], strict=True)
-            if name != "z"
-        }
-        for tensor in buffers.values():
-            context.mark_static_address(tensor)
-        if "decoder_n" in cfgs:
-            example_inputs["decoder_n"] = cfgs["decoder_n"].get_dummy_inputs(fill=0, static_tensors=buffers)
-        if "encoder" in cfgs:
-            example_inputs["encoder"] = cfgs["encoder"].get_dummy_inputs(fill=0)
-
         compiled = {}
         for name in sorted(graphs, key=("decoder_n", "decoder_0", "encoder").index):
             compiled[name] = cls.compile(
@@ -302,11 +287,15 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
                 rbln_compile_config=cfgs[name],
                 create_runtimes=rbln_config.create_runtimes,
                 device=rbln_config.device_map[name],
-                example_inputs=example_inputs[name],
-                compile_context=context,
+                example_inputs=device_examples(cfgs[name], cls._is_cache_input),
+                _weight_pool_role="share" if "decoder_n" in graphs and name.startswith("decoder_") else "standalone",
                 **({"model_trace_method": "export_strict"} if rbln_config.nested_compile_region else {}),
             )
         return {name: compiled[name] for name in cfgs}
+
+    @staticmethod
+    def _is_cache_input(name):
+        return name.startswith("conv_cache_") and name != "conv_cache_0"
 
     @classmethod
     def update_rbln_config_using_pipe(
@@ -386,7 +375,7 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
         rbln_config: RBLNAutoencoderKLCogVideoXConfig,
     ) -> list[rebel.Runtime]:
         # Each graph goes to its own device from device_map (the base class uses one device for all).
-        return [
+        runtimes = [
             rebel.Runtime(
                 compiled_model,
                 tensor_type="pt",
@@ -396,6 +385,7 @@ class RBLNAutoencoderKLCogVideoX(RBLNModel):
             )
             for compiled_model, cfg in zip(compiled_models, rbln_config.compile_cfgs, strict=True)
         ]
+        return bind_device_state(runtimes, rbln_config.compile_cfgs, cls._is_cache_input)
 
     def encode(
         self, x: torch.Tensor, return_dict: bool = True

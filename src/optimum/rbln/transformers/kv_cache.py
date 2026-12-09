@@ -1,0 +1,182 @@
+# Copyright 2026 Rebellions Inc. All rights reserved.
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from bisect import bisect_left, insort
+from collections import defaultdict
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+import torch
+
+
+if TYPE_CHECKING:
+    from ..configuration_utils import RBLNCompileConfig
+    from .models.decoderonly.configuration_decoderonly import RBLNDecoderOnlyModelConfig
+
+
+def cache_shape_override(config: RBLNDecoderOnlyModelConfig, compile_config: RBLNCompileConfig):
+    from rebel.input_info import SymbolInfo
+
+    block_limits = {meta.name: meta.shape[0] for meta in config.cache_metas if meta.can_resize}
+    symbols = {}
+    shapes = []
+    for idx, (name, shape, _) in enumerate(compile_config.input_info):
+        dims = [("const", dim) for dim in shape]
+        if name in block_limits:
+            dims[0] = ("symbol", "num_blocks")
+            if not symbols:
+                symbols["num_blocks"] = SymbolInfo("num_blocks", idx, 0, 1, block_limits[name], shape[0])
+        shapes.append(dims)
+    return (symbols, shapes) if symbols else None
+
+
+class KVCache:
+    def __init__(self, config: RBLNDecoderOnlyModelConfig, device: torch.device, num_blocks: int):
+        lower = (
+            config.num_min_blocks if any(meta.can_resize for meta in config.cache_metas) else config.num_full_blocks
+        )
+        if not lower <= num_blocks <= config.num_full_blocks:
+            raise ValueError(f"Expected {lower} to {config.num_full_blocks} KV blocks, got {num_blocks}.")
+        self.num_blocks = num_blocks
+        self.tensors = {
+            meta.name: torch.zeros(
+                (num_blocks, *meta.shape[1:]) if meta.can_resize else meta.shape,
+                dtype=getattr(torch, meta.dtype),
+                device=device,
+            )
+            for meta in config.cache_metas
+        }
+
+
+def _extent(expr, blocks):
+    if isinstance(expr, int):
+        return expr
+    op, *args = expr
+    if op == "symbol":
+        return blocks
+    if op == "prod":
+        return math.prod(_extent(arg, blocks) for arg in args)
+    if op == "sum":
+        return sum(_extent(arg, blocks) for arg in args)
+    raise ValueError(f"Unknown KV placement expression {expr!r}.")
+
+
+def _placement_itemsize(dtype: str) -> int:
+    if dtype.lower() == "bool":
+        return 1
+    bits = re.search(r"(\d+)$", dtype)
+    if bits is None or int(bits[1]) % 8:
+        raise ValueError(f"Unsupported physical KV cache dtype {dtype!r}.")
+    return int(bits[1]) // 8
+
+
+def _shards_per_block(profile) -> list[tuple[int, int, int]]:
+    placement = profile.physical_placement
+    if placement is None or profile.variable_shape_dims != {0}:
+        raise ValueError(f"Cache {profile.name} has no dynamic block placement.")
+    itemsize = _placement_itemsize(placement.dtype)
+    requests = []
+    for shard in placement.shards:
+        dims = [dim.to_py() for dim in shard.slice_shape]
+        zero, one, two = (math.prod(_extent(dim, blocks) for dim in dims) for blocks in (0, 1, 2))
+        if zero or two != 2 * one:
+            raise ValueError(f"Cache {profile.name} has a nonlinear block placement.")
+        requests.append((shard.node_id, shard.chiplet_id, one * itemsize))
+    return requests
+
+
+def cache_shards(compiled_models, config):
+    """Return (node, chiplet, fixed bytes or bytes per block) for each distinct cache input."""
+    metas = {meta.name: meta for meta in config.cache_metas}
+    layouts = {}
+    shards = {}
+    for model in compiled_models:
+        executor = model.select_executor()
+        for idx in range(executor.num_inputs):
+            profile = executor.get_input_profile(idx)
+            name = profile.name
+            if name not in metas:
+                continue
+            placement = json.loads(executor.get_input_device_config(idx).json)["on_device"]
+            layout = placement["hash"]
+            if name in layouts:
+                if layouts[name] != layout:
+                    raise ValueError(f"Compiled runtimes require different layouts for shared cache {name}.")
+                continue
+            layouts[name] = layout
+            if metas[name].can_resize:
+                shards[name] = _shards_per_block(profile)
+            else:
+                shards[name] = [(a["node_id"], a["chiplet_id"], a["size"]) for a in placement["allocs"]]
+    if missing := metas.keys() - shards.keys():
+        raise ValueError(f"No device input placement for caches {sorted(missing)}.")
+    return shards
+
+
+def allocator_reserved(requests: Iterable[int]) -> int:
+    """Replay the runtime caching allocator's segment sizes and best-fit splits."""
+    mib = 1 << 20
+    pools = {True: [], False: []}
+    reserved = 0
+    for request in requests:
+        if request == 0:
+            continue
+        size = (request + 4095) // 4096 * 4096
+        small = size <= mib
+        pool = pools[small]
+        idx = bisect_left(pool, size)
+        if idx < len(pool):
+            segment = pool.pop(idx)
+        else:
+            if small:
+                segment = 2 * mib
+            elif size <= 10 * mib:
+                segment = 20 * mib
+            else:
+                segment = (size + 2 * mib - 1) // (2 * mib) * 2 * mib
+            reserved += segment
+        left = segment - size
+        if (small and left >= 4096) or (not small and left > mib):
+            insort(pool, left)
+    return reserved
+
+
+def cache_requests(shards, config, blocks):
+    requests = defaultdict(list)
+    for meta in config.cache_metas:
+        for node, chiplet, size in shards[meta.name]:
+            requests[node, chiplet].append(size * blocks if meta.can_resize else size)
+    return requests
+
+
+def fit_cache_blocks(shards, config, room: dict[tuple[int, int], int]) -> int:
+    fixed = cache_requests(shards, config, 0)
+    base = {unit: sum(reqs) for unit, reqs in fixed.items()}
+    lower = config.num_min_blocks if any(meta.can_resize for meta in config.cache_metas) else config.num_full_blocks
+    upper = config.num_full_blocks
+    for unit, requests in cache_requests(shards, config, 1).items():
+        slope = sum(requests) - base[unit]
+        if slope:
+            upper = min(upper, (room[unit] - base[unit]) // slope)
+    # Crossing the allocator's 10 MiB threshold can reduce the reserved size.
+    for blocks in range(upper, lower - 1, -1):
+        requests = cache_requests(shards, config, blocks)
+        if all(allocator_reserved(values) <= room[unit] for unit, values in requests.items()):
+            return blocks
+    raise ValueError(f"Insufficient memory for the required {lower} KV blocks.")

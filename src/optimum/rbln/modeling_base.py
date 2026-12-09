@@ -558,6 +558,7 @@ class RBLNBaseModel(SubModulesMixin, PushToHubMixin, PreTrainedModel):
 
         normalize_contiguous_(model)
 
+        kwargs.setdefault("_weight_pool_role", "share" if rbln_compile_config.is_multiple_input_info else "standalone")
         compiled_model = rebel.compile_from_torch(
             model,
             input_info=rbln_compile_config.input_info,
