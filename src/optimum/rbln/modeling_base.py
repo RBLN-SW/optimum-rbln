@@ -38,6 +38,7 @@ from transformers.utils.hub import PushToHubMixin
 from .configuration_utils import RBLNCompileConfig, RBLNModelConfig, get_rbln_config_class
 from .utils.hub import pull_compiled_model_from_hub, validate_files
 from .utils.logging import get_logger
+from .utils.profiler import enable_strict_replay_if_needed
 from .utils.runtime_utils import UnavailableRuntime, tp_and_devices_are_ok
 from .utils.save_utils import maybe_load_preprocessors
 from .utils.submodule import SubModulesMixin
@@ -288,6 +289,10 @@ class RBLNBaseModel(SubModulesMixin, PushToHubMixin, PreTrainedModel):
                     "Please use the same model class that was used during compilation."
                 )
 
+            # The submodules create their runtimes before this model. The saved config describes all of them,
+            # thus decide strict replay for the full model here.
+            enable_strict_replay_if_needed(rbln_config)
+
             if len(cls._rbln_submodules) > 0:
                 if rbln_submodules is None:
                     rbln_submodules = cls._load_submodules(
@@ -385,6 +390,7 @@ class RBLNBaseModel(SubModulesMixin, PushToHubMixin, PreTrainedModel):
             if rbln_config.create_runtimes:
                 if compiled_models is None:
                     raise ValueError("`rbln_compiled_models` must be given to create runtimes.")
+                enable_strict_replay_if_needed(rbln_config)
                 models = cls._create_runtimes(compiled_models, rbln_config)
 
         except RuntimeError as e:

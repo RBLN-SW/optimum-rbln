@@ -27,6 +27,7 @@ from packaging.version import Version
 from .__version__ import __version__
 from .utils.deprecation import warn_deprecated_npu
 from .utils.logging import get_logger
+from .utils.profiler import enable_strict_replay_if_needed
 from .utils.runtime_utils import ContextRblnConfig
 
 
@@ -1090,6 +1091,9 @@ class RBLNModelConfig(RBLNSerializableConfigProtocol):
                 setattr(rbln_config, key, value)
             config = rbln_config
 
+        # A pipeline builds its config here before it creates the runtimes of its submodules one by one, and some
+        # pipelines create a submodule before the pipeline loader. Thus, decide strict replay for all of them here.
+        enable_strict_replay_if_needed(config)
         return config, kwargs
 
     def get_default_values_for_original_cls(self, func_name: str, keys: list[str]) -> dict[str, Any]:
